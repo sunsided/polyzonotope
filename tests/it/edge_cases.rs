@@ -279,6 +279,30 @@ fn zonotope_box_intersection() {
     );
 }
 
+/// The unit square's witness for a box over its corner is in terms of its own
+/// generators, and none exists for a box beyond one facet.
+#[test]
+fn zonotope_witness() {
+    let z = Zonotope::new(DVector::zeros(2), DMatrix::identity(2, 2));
+    let overlapping = Polytope::from_box(&polyzonotope::IntervalBox(vec![
+        Interval::new(0.5, 2.0),
+        Interval::new(0.5, 2.0),
+    ]));
+    let beyond = Polytope::from_box(&polyzonotope::IntervalBox(vec![
+        Interval::new(1.5, 2.0),
+        Interval::new(-0.5, 0.5),
+    ]));
+
+    let witness = z
+        .intersection_witness(&overlapping, 8)
+        .expect("the boxes overlap");
+    assert_eq!(witness.alpha, Vec::<f64>::new());
+    let point = z.evaluate(&witness.beta);
+    assert!(witness.point.contains(&point, 1e-12));
+    assert!(overlapping.contains(&point, 1e-12));
+    assert_eq!(z.intersection_witness(&beyond, 8), None);
+}
+
 /// The unit square's polygon is its four corners, counter-clockwise from the bottom left.
 #[test]
 fn polygon_of_the_unit_square() {
