@@ -7,11 +7,13 @@ extern crate alloc;
 /// The set types this crate propagates, re-exported so callers need one dependency.
 pub use polyzonotope;
 
+mod collision;
 mod dynamics;
 mod linear;
 mod nonlinear;
 mod taylor;
 
+pub use collision::Collision;
 pub use dynamics::{Dynamics, IntervalTensor, Polynomial};
 pub use linear::{LinearReach, LinearSystem, Step};
 pub use nonlinear::{Adaptive, Method, NonlinearReach, NonlinearSettings, Restructure, Splitting};

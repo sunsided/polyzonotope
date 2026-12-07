@@ -3,7 +3,9 @@
 //! inside it, and without inputs the time-point set is exactly `e^{Ar} X`.
 
 use nalgebra::{DMatrix, DVector};
-use polyzonotope::{FactorId, SparsePolyZonotope, Zonotope};
+use polyzonotope::{
+    FactorId, Interval, IntervalBox, Polytope, Reduction, SparsePolyZonotope, Zonotope,
+};
 use polyzonotope_reach::{LinearReach, LinearSystem, ReachError, Step};
 use proptest::collection::vec;
 use proptest::prelude::*;
@@ -254,5 +256,105 @@ proptest! {
             prop_assert!(inside(&step.time_interval, &x, &dirs));
         }
         prop_assert!(inside(&step.time_point, &x, &dirs));
+    }
+}
+
+/// A damped rotation from a point: an obstacle around the exact state at
+/// `t = 1` is hit at the end of step 9, with reduction between steps, and
+/// a far one is not.
+#[test]
+fn linear_collision_is_proven() {
+    let sys = LinearSystem {
+        a: DMatrix::from_row_slice(2, 2, &[-0.1, 1.0, -1.0, -0.1]),
+        b: DMatrix::from_row_slice(2, 1, &[0.0, 1.0]),
+    };
+    let reach = LinearReach::new(sys.clone(), 0.1, 10).expect("small step");
+    let x0 = DVector::from_column_slice(&[1.0, 0.0]);
+    let u = Zonotope::new(DVector::zeros(1), DMatrix::from_element(1, 1, 0.01));
+    let target = exact(&sys, &x0, &DVector::zeros(1), 1.0);
+    let around = |c: &DVector<f64>, r: f64| {
+        Polytope::from_box(&IntervalBox(
+            c.iter().map(|&v| Interval::new(v - r, v + r)).collect(),
+        ))
+    };
+    let start = SparsePolyZonotope::from_zonotope(&Zonotope::new(x0, DMatrix::zeros(2, 0)));
+    let far = around(&DVector::from_column_slice(&[5.0, 5.0]), 0.5);
+
+    let collision = reach
+        .first_inside(
+            &start,
+            &vec![u.clone(); 30],
+            Some((10.0, Reduction::Girard)),
+            &[far.clone(), around(&target, 0.05)],
+            2,
+        )
+        .expect("the obstacle is hit");
+    assert_eq!((collision.step, collision.obstacle), (9, 1));
+    assert!(collision.time.lo <= 1.0 + 1e-9 && 1.0 - 1e-9 <= collision.time.hi);
+    assert!(collision.enclosure.contains(&target, 1e-9));
+
+    assert_eq!(
+        reach.first_inside(&start, &vec![u; 30], None, &[far], 2),
+        None
+    );
+}
+
+/// `x' = u` with the input `u ∈ [0.9, 1.1]` from `x = 0` reaches `[0.4, 0.6]`
+/// only through the input, at `t = 0.5`, the end of step 4.
+#[test]
+fn input_driven_collision_is_proven() {
+    let sys = LinearSystem {
+        a: DMatrix::zeros(1, 1),
+        b: DMatrix::identity(1, 1),
+    };
+    let reach = LinearReach::new(sys, 0.1, 10).expect("small step");
+    let start =
+        SparsePolyZonotope::from_zonotope(&Zonotope::new(DVector::zeros(1), DMatrix::zeros(1, 0)));
+    let u = Zonotope::new(
+        DVector::from_element(1, 1.0),
+        DMatrix::from_element(1, 1, 0.1),
+    );
+    let obstacle = Polytope::from_box(&IntervalBox(vec![Interval::new(0.4, 0.6)]));
+
+    let collision = reach
+        .first_inside(&start, &vec![u; 10], None, &[obstacle], 0)
+        .expect("the input drives the state into the obstacle");
+    assert_eq!((collision.step, collision.obstacle), (4, 0));
+    assert!(collision.time.lo <= 0.5 + 1e-12 && 0.5 - 1e-12 <= collision.time.hi);
+    assert!(collision.enclosure.0[0].lo >= 0.4 && collision.enclosure.0[0].hi <= 0.6);
+}
+
+/// An obstacle with a facet that is not finite proves nothing: a NaN or
+/// infinite offset or normal must never turn into a collision.
+#[test]
+fn non_finite_obstacles_never_collide() {
+    let sys = LinearSystem {
+        a: DMatrix::from_row_slice(2, 2, &[0.0, 1.0, -1.0, 0.0]),
+        b: DMatrix::from_row_slice(2, 1, &[0.0, 1.0]),
+    };
+    let reach = LinearReach::new(sys, 0.1, 10).expect("small step");
+    let start = SparsePolyZonotope::from_zonotope(&Zonotope::new(
+        DVector::from_column_slice(&[1.0, 0.0]),
+        DMatrix::zeros(2, 0),
+    ));
+    let u = vec![Zonotope::new(DVector::zeros(1), DMatrix::zeros(1, 0)); 5];
+    let far = Polytope::from_box(&IntervalBox(vec![Interval::new(10.0, 11.0); 2]));
+
+    for (broken, facet) in [f64::NAN, f64::INFINITY]
+        .into_iter()
+        .flat_map(|b| (0..far.facets.len()).map(move |f| (b, f)))
+    {
+        let mut offset = far.clone();
+        offset.facets[facet].offset = broken;
+        let mut normal = far.clone();
+        normal.facets[facet].normal[1] = broken;
+
+        for obstacle in [offset, normal] {
+            assert_eq!(
+                reach.first_inside(&start, &u, None, &[obstacle], 2),
+                None,
+                "{broken}"
+            );
+        }
     }
 }

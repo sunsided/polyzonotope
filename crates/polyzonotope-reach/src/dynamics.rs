@@ -26,6 +26,11 @@ pub use tensor::IntervalTensor;
 /// functions, implement it with interval extensions of the elementary
 /// functions; a loose enclosure stays sound, it only makes the sets larger.
 ///
+/// The derivatives must be those of `f`, so `f` is continuously
+/// differentiable and hence locally Lipschitz: solutions then exist as long
+/// as they stay bounded, which [`NonlinearReach::first_inside`](crate::NonlinearReach::first_inside)
+/// needs for a collision to be a proof.
+///
 /// # Examples
 ///
 /// The undamped Duffing oscillator `x₀' = x₁, x₁' = −x₀³`, by hand:

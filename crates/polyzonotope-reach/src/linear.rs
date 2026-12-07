@@ -4,9 +4,10 @@
 use alloc::vec::Vec;
 
 use nalgebra::{DMatrix, DVector};
-use polyzonotope::{Interval, IntervalMatrix, SparsePolyZonotope, Zonotope};
+use polyzonotope::{Interval, IntervalMatrix, Polytope, Reduction, SparsePolyZonotope, Zonotope};
 
 use crate::ReachError;
+use crate::collision::{self, Collision};
 use crate::taylor::Taylor;
 
 /// `x' = A x + B u`.
@@ -111,6 +112,61 @@ impl LinearReach {
             time_interval,
             duration: self.taylor.step,
         }
+    }
+
+    /// The first proven collision of the trajectories from `x0` with one of
+    /// `obstacles`, with one input set per step: step `k` runs under
+    /// `inputs[k]`, and there are `inputs.len()` steps at most; `None` if no
+    /// collision was proven. For a constant input set `u`, pass
+    /// `&vec![u; steps]`.
+    ///
+    /// Each step starts from the time-point set of the one before, reduced
+    /// to `order` with `method` if `reduction` is `Some((order, method))`, so
+    /// that the number of generators stays bounded. The run stops at the
+    /// first step whose time-point set, or else its time-interval set, is
+    /// proven inside one obstacle with [`SparsePolyZonotope::containment`]
+    /// and `max_splits` splits. An obstacle with a facet that is not finite
+    /// is never reported.
+    ///
+    /// A `Some` is a proof about the sets: rigorous with the `sound`
+    /// feature, every solution from `x0` under every input signal with
+    /// values in `inputs[k]` during step `k` is inside the obstacle at every time in
+    /// [`Collision::time`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if `x0` does not have one row per state, an input set one per
+    /// input, or an obstacle one column per state.
+    #[must_use]
+    pub fn first_inside(
+        &self,
+        x0: &SparsePolyZonotope,
+        inputs: &[Zonotope],
+        reduction: Option<(f64, Reduction)>,
+        obstacles: &[Polytope],
+        max_splits: usize,
+    ) -> Option<Collision> {
+        let mut x = x0.clone();
+        let mut start = Interval::point(0.0);
+        for (index, u) in inputs.iter().enumerate() {
+            let step = self.step(&x, u);
+            if let Some(found) = collision::in_step(
+                index,
+                start,
+                core::slice::from_ref(&step),
+                obstacles,
+                max_splits,
+            ) {
+                return Some(found);
+            }
+            start = start + Interval::point(step.duration);
+            x = match reduction {
+                Some((order, method)) => step.time_point.reduce(order, method),
+                None => step.time_point,
+            };
+        }
+
+        None
     }
 
     /// `R_p(V) = ⊕_{i=0}^{η} A^i r^{i+1} / (i+1)! V ⊕ E(r) r V`.
