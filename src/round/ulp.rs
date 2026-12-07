@@ -463,6 +463,22 @@ mod tests {
         assert_eq!((q.inf(), q.sup()), (0.0, 1.0));
     }
 
+    /// Products and quotients of unbounded intervals keep their finite
+    /// bounds: an infinite corner only decides the unbounded side.
+    #[test]
+    fn unbounded_intervals_keep_their_finite_bounds() {
+        let inf = f64::INFINITY;
+        let bounds = |x: Interval| (x.inf(), x.sup());
+
+        assert_eq!(bounds(iv(-inf, 1.0) / iv(3.0, 3.0)).0, -inf);
+        assert!(bounds(iv(-inf, 1.0) / iv(3.0, 3.0)).1 >= 1.0 / 3.0);
+        assert_eq!(bounds(iv(1.0, inf) / iv(1.0, 1.0)), (1.0, inf));
+        assert_eq!(bounds(iv(2.0, 3.0) * iv(1.0, inf)), (2.0, inf));
+        let q = bounds(iv(1.0, inf) / iv(2.0, 3.0));
+        assert!(q.0 <= 1.0 / 3.0 && q.0 > 0.33 && q.1 == inf, "{q:?}");
+        assert_eq!(bounds(iv(1.0, inf) / iv(-2.0, -2.0)), (-inf, -0.5));
+    }
+
     /// A divisor that contains zero gives the whole line.
     #[test]
     fn division_by_zero_containing_interval_is_entire() {
