@@ -176,6 +176,9 @@ impl SparsePolyZonotope {
     /// [`Containment::NotInside`]; otherwise it is split along its heaviest
     /// factor. At most `max_splits` splits are made in total.
     ///
+    /// An `outer` zonotope with values that are not finite gives
+    /// [`Containment::Unknown`].
+    ///
     /// # Panics
     ///
     /// Panics if the dimensions differ, or if `tolerance` is negative or not finite.
@@ -191,6 +194,14 @@ impl SparsePolyZonotope {
             tolerance.is_finite() && tolerance >= 0.0,
             "tolerance must be finite and non-negative, got {tolerance}"
         );
+        if !outer
+            .center()
+            .iter()
+            .chain(outer.generators().iter())
+            .all(|x| x.is_finite())
+        {
+            return Containment::Unknown;
+        }
         let outer = Outer::new(outer, tolerance);
         let mut pieces = vec![Piece::whole(self)];
         let mut splits = 0;

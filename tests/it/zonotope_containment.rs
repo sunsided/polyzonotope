@@ -300,6 +300,15 @@ fn non_finite_values_are_unknown() {
         broken.zonotope_containment(&square, 0.0, 10),
         Containment::Unknown
     );
+
+    let unbounded = Zonotope::new(
+        DVector::zeros(1),
+        DMatrix::from_element(1, 1, f64::INFINITY),
+    );
+    assert_eq!(
+        alpha_minus_alpha_squared().zonotope_containment(&unbounded, 0.0, 10),
+        Containment::Unknown
+    );
 }
 
 /// A tiny tolerance never loses an answer the zero tolerance proves.
