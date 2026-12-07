@@ -184,11 +184,15 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # Exercises the repeated-squaring powers that replace f64::powi without std.
       - run: cargo test --workspace --no-default-features
+      # The `sound` backend without inari: --all-features elsewhere selects inari instead.
+      - run: cargo test --workspace --no-default-features --features sound
       # Cortex-M4: no 64-bit atomics, so portable-atomic's lock-based fallback provides AtomicU64.
       - run: cargo build --no-default-features --target thumbv7em-none-eabihf
       # Cortex-M0: no atomic read-modify-write at all, so portable-atomic needs a critical section.
       - run: cargo build --no-default-features --features portable-atomic/critical-section --target thumbv6m-none-eabi
       - run: cargo build -p polyzonotope-reach --no-default-features --target thumbv7em-none-eabihf
+      - run: cargo build --workspace --no-default-features --features sound --target thumbv7em-none-eabihf
+      - run: cargo build --workspace --no-default-features --features sound,portable-atomic/critical-section --target thumbv6m-none-eabi
 
   msrv:
     name: MSRV

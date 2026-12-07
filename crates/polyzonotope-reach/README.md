@@ -155,6 +155,8 @@ For nonlinear systems, the argument is the usual one for the error check. If the
 
 With the `sound` feature, the rounding of the floating-point computation is covered as well. The series terms, the factorials and the remainder are computed in outward-rounded interval arithmetic, and every set operation tracks its own rounding errors. The nonlinear step evaluates `f` and its derivatives in interval arithmetic. The model offset and the error terms are also computed that way, so they are rounded outward too. The one exception is the coefficient `i^{-i/(i-1)} − i^{-1/(i-1)}` of the time-interval correction. It comes from `libm::pow`, which is not correctly rounded, so it is widened by a relative `1e-12` instead.
 
+`sound` works without `std`; see the polyzonotope crate's README for the arithmetic it needs. `sound-inari` takes the outward rounding from inari instead, which needs `std` and x86-64 Haswell or `AArch64`.
+
 ## Verification
 
 The linear tests compare against reference trajectories: matrix exponentials of the augmented system, and inputs that jump inside `U`. They check the state at the end of each step and at sampled times inside it, against both the interval hull and the support function in random directions. Without inputs, the time-point set must equal `e^{Ar} X` at matching factor values. Removing the Taylor remainder, `F`, `F̃` or `R_p` makes at least one test fail.
