@@ -3,7 +3,7 @@
 use nalgebra::{DMatrix, DVector};
 use polyzonotope::{
     Containment, FactorId, Halfspace, Intersection, Interval, Polytope, ShapeError,
-    SparsePolyZonotope, Zonotope,
+    SparsePolyZonotope, Witness, Zonotope,
 };
 
 /// The parts of a 2-D set before [`SparsePolyZonotope::new`] checks them.
@@ -189,6 +189,64 @@ fn splitting_finds_an_intersection() {
         pz.intersection(&halfspace_1d(-1.0, -0.2), 50),
         Intersection::Intersects
     );
+}
+
+/// Checks that `witness` lies in `p`, and that its factor values lie in
+/// `[-1, 1]` and give a point of `pz` inside its box.
+fn assert_witness(pz: &SparsePolyZonotope, p: &Polytope, witness: &Witness) {
+    let unit = |x: &f64| (-1.0..=1.0).contains(x);
+    assert!(witness.alpha.iter().all(unit) && witness.beta.iter().all(unit));
+
+    let point = pz.evaluate(&witness.alpha, &witness.beta);
+    assert!(
+        witness.point.contains(&point, 1e-12),
+        "{point} not in {witness:?}"
+    );
+    assert!(p.contains(&point, 1e-12));
+}
+
+/// `α − α²` reaches `x >= 0.2` only near `α = 1/2`, which takes splits to find;
+/// the witness is still in terms of the original factor.
+#[test]
+fn witness_after_splits_is_a_point_of_the_original_set() {
+    let pz = alpha_minus_alpha_squared();
+    let above = halfspace_1d(-1.0, -0.2);
+
+    assert_eq!(pz.intersection_witness(&above, 0), None);
+    let witness = pz
+        .intersection_witness(&above, 50)
+        .expect("x >= 0.2 is reachable");
+    assert_witness(&pz, &above, &witness);
+}
+
+/// With an independent generator, `α − α² + β/10` reaches `x >= 0.3` only with
+/// `β` near 1 and `α` near 1/2; the witness keeps `β` aligned with the set's
+/// own independent generator.
+#[test]
+fn witness_keeps_the_independent_factors() {
+    let pz = SparsePolyZonotope::new(
+        DVector::zeros(1),
+        DMatrix::from_row_slice(1, 2, &[1.0, -1.0]),
+        DMatrix::from_element(1, 1, 0.1),
+        DMatrix::from_row_slice(1, 2, &[1, 2]),
+        FactorId::fresh_n(1),
+    )
+    .expect("consistent shapes");
+    let above = halfspace_1d(-1.0, -0.3);
+
+    let witness = pz
+        .intersection_witness(&above, 50)
+        .expect("x >= 0.3 is reachable");
+    assert_eq!(witness.beta.len(), 1);
+    assert_witness(&pz, &above, &witness);
+}
+
+/// A set that is disjoint from the polytope has no witness.
+#[test]
+fn no_witness_without_an_intersection() {
+    let pz = alpha_minus_alpha_squared();
+
+    assert_eq!(pz.intersection_witness(&halfspace_1d(-1.0, -0.5), 50), None);
 }
 
 /// `α − α²` stays below 0.3 but not below 0.2; the plain hull decides neither.

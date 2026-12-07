@@ -81,6 +81,30 @@ pub enum Intersection {
     Unknown,
 }
 
+/// A point of a set that is proven to lie in a polytope, from
+/// [`SparsePolyZonotope::intersection_witness`](crate::SparsePolyZonotope::intersection_witness).
+///
+/// The point is the set's value at the factor values [`alpha`](Self::alpha)
+/// and [`beta`](Self::beta), which lie in `[-1, 1]`. Its coordinates need not
+/// be representable in `f64`, so the witness gives a box around it. With the
+/// `sound` feature the box is rounded outward, and every point of it lies in
+/// the polytope, which certifies the intersection. Without `sound` the box is
+/// the point evaluated in plain `f64`, which is not certified near the boundary.
+///
+/// The proof is about the set as stored. If the set is an outer enclosure,
+/// such as a reachable set, the witness lies in the enclosure, not
+/// necessarily in the set it encloses.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Witness {
+    /// Dependent factor values, one per entry of
+    /// [`ids`](crate::SparsePolyZonotope::ids) of the set that was checked.
+    pub alpha: Vec<f64>,
+    /// Independent factor values, one per independent generator.
+    pub beta: Vec<f64>,
+    /// Encloses the point; every point of it lies in the polytope.
+    pub point: IntervalBox,
+}
+
 /// Answer to "does the set lie inside the polytope?".
 ///
 /// Only [`Inside`](Self::Inside) is a proof; treat

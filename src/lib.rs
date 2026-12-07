@@ -22,7 +22,7 @@ mod zonotope;
 pub use constrained::ConstrainedPolyZonotope;
 pub use interval::{Interval, IntervalBox};
 pub use interval_matrix::IntervalMatrix;
-pub use polytope::{Containment, Halfspace, Intersection, Polytope};
+pub use polytope::{Containment, Halfspace, Intersection, Polytope, Witness};
 pub use reduce::Reduction;
 pub use sparse::{FactorId, ShapeError, SparsePolyZonotope};
 pub use zonotope::Zonotope;
