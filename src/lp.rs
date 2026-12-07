@@ -80,17 +80,24 @@ pub(crate) fn solve(lp: &Lp) -> LpResult {
     result
 }
 
-/// Whether `x` meets the rows of `lp` to a tolerance relative to the data:
-/// a loose check that turns numerical breakdown into [`LpResult::Failed`].
+/// Whether `x` meets the rows and bounds of `lp` to a tolerance relative to
+/// the data: a loose check that turns numerical breakdown into
+/// [`LpResult::Failed`].
 fn satisfies(lp: &Lp, x: &[f64]) -> bool {
     let scale =
         lp.a.iter()
             .chain(&lp.b)
             .fold(1.0_f64, |acc, v| acc.max(v.abs()));
-    lp.a.row_iter().zip(&lp.b).all(|(row, &b)| {
+    let rows = lp.a.row_iter().zip(&lp.b).all(|(row, &b)| {
         let ax: f64 = row.iter().zip(x).map(|(a, x)| a * x).sum();
         (ax - b).abs() <= 1e-7 * scale
-    })
+    });
+    let bounds = x
+        .iter()
+        .zip(lp.lower.iter().zip(&lp.upper))
+        .all(|(v, (l, u))| *v >= l - 1e-7 * scale && *v <= u + 1e-7 * scale);
+
+    rows && bounds
 }
 
 /// Whether the dense tableau of `lp` stays within [`MAX_ENTRIES`].
@@ -226,23 +233,42 @@ impl Simplex {
     }
 
     /// Runs simplex iterations on the cost `c` until optimal; `false` if the
-    /// iteration cap runs out.
+    /// iteration cap runs out or the tableau breaks down.
+    ///
+    /// The entering variable has the steepest reduced cost (Dantzig), which
+    /// takes far fewer iterations than Bland's rule. After a run of
+    /// degenerate steps, Bland's rule takes over until the cost moves again,
+    /// which rules out cycling. The tableau is rebuilt from the original data
+    /// every [`REINVERT`] pivots, before rounding errors pile up.
     fn optimise(&mut self, c: &[f64]) -> bool {
+        /// Degenerate steps in a row before Bland's rule takes over.
+        const STALL: usize = 50;
+        /// Pivots between two rebuilds of the tableau.
+        const REINVERT: usize = 100;
         let (m, cols) = self.tableau.shape();
         let cap = 50 * (m + cols) + 1000;
-        for _ in 0..cap {
-            let Some((entering, up)) = self.entering(c) else {
+        let mut stalled = 0;
+        for iteration in 1..=cap {
+            let Some((entering, up)) = self.entering(c, stalled >= STALL) else {
                 return true;
             };
-            self.step(entering, up);
+            stalled = if self.step(entering, up) {
+                0
+            } else {
+                stalled + 1
+            };
+            if iteration % REINVERT == 0 && !self.refresh() {
+                return false;
+            }
         }
 
         false
     }
 
-    /// Recomputes the basic values from the original data, `B x_B = S b − N x_N`,
-    /// which removes the error the updates accumulated; `false` if the basis
-    /// is singular.
+    /// Rebuilds the tableau `B⁻¹ [S A | I]` and the basic values
+    /// `B x_B = S b − N x_N` from the original data, which removes the error
+    /// the updates accumulated; `false` if the basis is singular or a basic
+    /// value ends up outside its bounds.
     fn refresh(&mut self) -> bool {
         let m = self.basis.len();
         let mut rhs = nalgebra::DVector::from_column_slice(&self.rhs);
@@ -251,15 +277,21 @@ impl Simplex {
                 rhs.axpy(-self.x[j], &self.original.column(j), 1.0);
             }
         }
-        let b = self.original.select_columns(&self.basis);
-        let Some(values) = b.lu().solve(&rhs) else {
+        let lu = self.original.select_columns(&self.basis).lu();
+        let (Some(values), Some(tableau)) = (lu.solve(&rhs), lu.solve(&self.original)) else {
             return false;
         };
+        self.tableau = tableau;
         for i in 0..m {
             self.x[self.basis[i]] = values[i];
         }
 
-        values.iter().all(|v| v.is_finite())
+        let slack = 1e3 * self.tol;
+        self.basis.iter().all(|&b| {
+            self.x[b].is_finite()
+                && self.x[b] >= self.lower[b] - slack
+                && self.x[b] <= self.upper[b] + slack
+        }) && self.tableau.iter().all(|v| v.is_finite())
     }
 
     /// `c_Bᵀ B⁻¹` for the signed rows: the artificial columns hold `B⁻¹`.
@@ -291,20 +323,28 @@ impl Simplex {
         c[j] - along
     }
 
-    /// The lowest-indexed variable whose move improves the cost (Bland's
-    /// rule), and whether it moves up.
-    fn entering(&self, c: &[f64]) -> Option<(usize, bool)> {
-        (0..self.x.len()).find_map(|j| {
+    /// A variable whose move improves the cost, and whether it moves up: the
+    /// one with the steepest reduced cost, or with `bland` the lowest-indexed
+    /// one (Bland's rule).
+    fn entering(&self, c: &[f64], bland: bool) -> Option<(usize, bool)> {
+        let mut candidates = (0..self.x.len()).filter_map(|j| {
             if self.at[j] == At::Basic || self.upper[j] <= self.lower[j] {
                 return None;
             }
             let reduced = self.reduced(c, j);
             match self.at[j] {
-                At::Lower if reduced < -self.tol => Some((j, true)),
-                At::Upper if reduced > self.tol => Some((j, false)),
+                At::Lower if reduced < -self.tol => Some((j, true, -reduced)),
+                At::Upper if reduced > self.tol => Some((j, false, reduced)),
                 _ => None,
             }
-        })
+        });
+        let chosen = if bland {
+            candidates.next()
+        } else {
+            candidates.max_by(|a, b| a.2.total_cmp(&b.2))
+        };
+
+        chosen.map(|(j, up, _)| (j, up))
     }
 
     /// Moves `entering` up or down as far as the bounds allow, then either
@@ -315,8 +355,8 @@ impl Simplex {
     /// step that keeps every basic variable within its bounds widened by the
     /// tolerance, the second picks, among the rows that block within that
     /// step, the one with the largest pivot. Small pivots are what makes a
-    /// dense tableau lose its accuracy.
-    fn step(&mut self, entering: usize, up: bool) {
+    /// dense tableau lose its accuracy. Returns whether the step moved.
+    fn step(&mut self, entering: usize, up: bool) -> bool {
         /// Smallest pivot accepted.
         const PIVOT: f64 = 1e-9;
         let dir = if up { 1.0 } else { -1.0 };
@@ -354,7 +394,7 @@ impl Simplex {
 
         let Some((row, _, bound)) = leaving else {
             self.at[entering] = if up { At::Upper } else { At::Lower };
-            return;
+            return theta > 0.0;
         };
 
         let out = self.basis[row];
@@ -367,6 +407,8 @@ impl Simplex {
         self.pivot(row, entering);
         self.basis[row] = entering;
         self.at[entering] = At::Basic;
+
+        theta > 0.0
     }
 
     /// Gauss–Jordan pivot of the tableau on `(row, col)`.

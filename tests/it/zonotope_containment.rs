@@ -99,6 +99,25 @@ fn tolerance_absorbs_a_small_shift() {
     );
 }
 
+/// A shrunk copy of a zonotope with many dense generators is proven inside:
+/// the joint program needs hundreds of pivots here, which once left the
+/// tableau so inaccurate that the optimum broke its bounds.
+#[test]
+fn shrunk_copies_with_many_generators() {
+    for (n, m) in [(2, 20), (3, 16), (5, 12), (6, 24)] {
+        let g = DMatrix::from_fn(n, m, |i, j| {
+            f64::from(u8::try_from((i * 7 + j * 13) % 17).expect("small")) / 17.0 - 0.45
+        });
+        let outer = Zonotope::new(DVector::zeros(n), g);
+
+        assert_eq!(
+            shrunk(&outer, 0.9).zonotope_containment(&outer, 1e-9, 0),
+            Containment::Inside,
+            "{n} dimensions, {m} generators"
+        );
+    }
+}
+
 /// The vertex search agrees with the certificate where both decide.
 #[test]
 fn vertex_search_agrees() {
