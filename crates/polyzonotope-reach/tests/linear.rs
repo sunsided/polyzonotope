@@ -299,6 +299,31 @@ fn linear_collision_is_proven() {
     );
 }
 
+/// `x' = u` with the input `u ∈ [0.9, 1.1]` from `x = 0` reaches `[0.4, 0.6]`
+/// only through the input, at `t = 0.5`, the end of step 4.
+#[test]
+fn input_driven_collision_is_proven() {
+    let sys = LinearSystem {
+        a: DMatrix::zeros(1, 1),
+        b: DMatrix::identity(1, 1),
+    };
+    let reach = LinearReach::new(sys, 0.1, 10).expect("small step");
+    let start =
+        SparsePolyZonotope::from_zonotope(&Zonotope::new(DVector::zeros(1), DMatrix::zeros(1, 0)));
+    let u = Zonotope::new(
+        DVector::from_element(1, 1.0),
+        DMatrix::from_element(1, 1, 0.1),
+    );
+    let obstacle = Polytope::from_box(&IntervalBox(vec![Interval::new(0.4, 0.6)]));
+
+    let collision = reach
+        .first_inside(&start, &vec![u; 10], None, &[obstacle], 0)
+        .expect("the input drives the state into the obstacle");
+    assert_eq!((collision.step, collision.obstacle), (4, 0));
+    assert!(collision.time.lo <= 0.5 + 1e-12 && 0.5 - 1e-12 <= collision.time.hi);
+    assert!(collision.enclosure.0[0].lo >= 0.4 && collision.enclosure.0[0].hi <= 0.6);
+}
+
 /// An obstacle with a facet that is not finite proves nothing: a NaN or
 /// infinite offset or normal must never turn into a collision.
 #[test]
@@ -315,11 +340,14 @@ fn non_finite_obstacles_never_collide() {
     let u = vec![Zonotope::new(DVector::zeros(1), DMatrix::zeros(1, 0)); 5];
     let far = Polytope::from_box(&IntervalBox(vec![Interval::new(10.0, 11.0); 2]));
 
-    for broken in [f64::NAN, f64::INFINITY] {
+    for (broken, facet) in [f64::NAN, f64::INFINITY]
+        .into_iter()
+        .flat_map(|b| (0..far.facets.len()).map(move |f| (b, f)))
+    {
         let mut offset = far.clone();
-        offset.facets[0].offset = broken;
+        offset.facets[facet].offset = broken;
         let mut normal = far.clone();
-        normal.facets[0].normal[0] = broken;
+        normal.facets[facet].normal[1] = broken;
 
         for obstacle in [offset, normal] {
             assert_eq!(

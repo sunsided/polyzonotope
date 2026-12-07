@@ -71,7 +71,8 @@ fn hull(pieces: &[&SparsePolyZonotope]) -> IntervalBox {
 
 /// The collision proven by step `index`, which starts at `start`: its
 /// time-point sets first, since they are tighter and a hit at one time is
-/// enough, then its time-interval sets.
+/// enough, then its time-interval sets. The pieces of `steps` are the
+/// pieces of one step, so they share its duration.
 pub(crate) fn in_step(
     index: usize,
     start: Interval,
@@ -80,6 +81,12 @@ pub(crate) fn in_step(
     max_splits: usize,
 ) -> Option<Collision> {
     let duration = steps.first().map_or(0.0, |s| s.duration);
+    debug_assert!(
+        steps
+            .iter()
+            .all(|s| s.duration.to_bits() == duration.to_bits()),
+        "the pieces of one step share its duration"
+    );
     let end = start + Interval::point(duration);
 
     let points: Vec<&SparsePolyZonotope> = steps.iter().map(|s| &s.time_point).collect();
@@ -101,4 +108,58 @@ pub(crate) fn in_step(
         time: Interval::new(start.lo, end.hi),
         enclosure,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use nalgebra::{DMatrix, DVector};
+    use polyzonotope::{Interval, IntervalBox, Polytope, SparsePolyZonotope, Zonotope};
+
+    use super::in_step;
+    use crate::Step;
+
+    /// The one-dimensional set `[lo, hi]`.
+    fn segment(lo: f64, hi: f64) -> SparsePolyZonotope {
+        SparsePolyZonotope::from_zonotope(&Zonotope::new(
+            DVector::from_element(1, lo.midpoint(hi)),
+            DMatrix::from_element(1, 1, (hi - lo) / 2.0),
+        ))
+    }
+
+    /// The obstacle `[0, 1]`.
+    fn unit() -> Polytope {
+        Polytope::from_box(&IntervalBox(alloc::vec![Interval::new(0.0, 1.0)]))
+    }
+
+    /// A step whose time-point set misses the obstacle but whose
+    /// time-interval set fits reports the whole step.
+    #[test]
+    fn time_interval_sets_report_the_whole_step() {
+        let step = Step {
+            time_point: segment(0.5, 1.5),
+            time_interval: segment(0.25, 0.75),
+            duration: 0.5,
+        };
+        let collision =
+            in_step(3, Interval::point(1.0), &[step], &[unit()], 0).expect("the interval fits");
+
+        assert_eq!((collision.step, collision.obstacle), (3, 0));
+        assert!(collision.time.lo <= 1.0 && collision.time.hi >= 1.5);
+        assert!(collision.time.lo > 0.99 && collision.time.hi < 1.51);
+    }
+
+    /// A time-point set that fits reports the end of the step.
+    #[test]
+    fn time_point_sets_report_the_end() {
+        let step = Step {
+            time_point: segment(0.25, 0.75),
+            time_interval: segment(-1.0, 2.0),
+            duration: 0.5,
+        };
+        let collision =
+            in_step(0, Interval::point(1.0), &[step], &[unit()], 0).expect("the point fits");
+
+        assert!(collision.time.lo <= 1.5 && collision.time.hi >= 1.5);
+        assert!(collision.time.hi - collision.time.lo < 1e-9);
+    }
 }
