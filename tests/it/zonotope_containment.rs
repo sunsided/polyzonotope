@@ -316,6 +316,14 @@ fn non_finite_values_are_unknown() {
         Containment::Unknown
     );
 
+    let broken = SparsePolyZonotope::from_zonotope(&broken);
+    for splits in [0, 3] {
+        assert_eq!(
+            broken.zonotope_containment(&square, 0.0, splits),
+            Containment::Unknown
+        );
+    }
+
     let unbounded = Zonotope::new(
         DVector::zeros(1),
         DMatrix::from_element(1, 1, f64::INFINITY),

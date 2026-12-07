@@ -141,7 +141,8 @@ impl SparsePolyZonotope {
     ///
     /// Panics if `alpha` or `beta` has the wrong length, or holds a value
     /// outside `[-1, 1]` or NaN, since the box would then not surround a
-    /// point of the set.
+    /// point of the set. With `sound`, panics if a coefficient the point
+    /// uses is not finite, like the rest of the set arithmetic.
     #[must_use]
     pub fn point_enclosure(&self, alpha: &[f64], beta: &[f64]) -> IntervalBox {
         assert_eq!(alpha.len(), self.id.len(), "one α per factor");
@@ -176,8 +177,8 @@ impl SparsePolyZonotope {
     /// [`Containment::NotInside`]; otherwise it is split along its heaviest
     /// factor. At most `max_splits` splits are made in total.
     ///
-    /// An `outer` zonotope with values that are not finite, or exceed `1e150`
-    /// in magnitude, gives [`Containment::Unknown`].
+    /// A set or an `outer` zonotope with values that are not finite, or
+    /// exceed `1e150` in magnitude, gives [`Containment::Unknown`].
     ///
     /// # Panics
     ///
@@ -194,12 +195,9 @@ impl SparsePolyZonotope {
             tolerance.is_finite() && tolerance >= 0.0,
             "tolerance must be finite and non-negative, got {tolerance}"
         );
-        if !outer
-            .center()
-            .iter()
-            .chain(outer.generators().iter())
-            .all(|&x| crate::certify::tame(x))
-        {
+        let values = (self.c.iter().chain(&self.g).chain(&self.gi))
+            .chain(outer.center().iter().chain(outer.generators().iter()));
+        if !values.into_iter().all(|&x| crate::certify::tame(x)) {
             return Containment::Unknown;
         }
         let outer = Outer::new(outer, tolerance);
