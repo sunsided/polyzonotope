@@ -198,7 +198,8 @@ impl Zonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the zonotope's dimension.
+    /// Panics if a facet normal does not have the zonotope's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn intersection(&self, p: &Polytope, max_splits: usize) -> Intersection {
         SparsePolyZonotope::from_zonotope(self).intersection(p, max_splits)
@@ -213,7 +214,8 @@ impl Zonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the zonotope's dimension.
+    /// Panics if a facet normal does not have the zonotope's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn intersection_witness(&self, p: &Polytope, max_splits: usize) -> Option<Witness> {
         // `from_zonotope` turns generator `j` into the dependent factor `ids()[j]`.
@@ -232,7 +234,8 @@ impl Zonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the zonotope's dimension.
+    /// Panics if a facet normal does not have the zonotope's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn containment(&self, p: &Polytope, max_splits: usize) -> Containment {
         SparsePolyZonotope::from_zonotope(self).containment(p, max_splits)

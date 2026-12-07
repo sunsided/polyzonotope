@@ -24,7 +24,8 @@ impl SparsePolyZonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the set's dimension.
+    /// Panics if a facet normal does not have the set's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn intersection(&self, p: &Polytope, max_splits: usize) -> Intersection {
         let found = self.branch_and_bound(p, max_splits, |piece| {
@@ -56,7 +57,8 @@ impl SparsePolyZonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the set's dimension.
+    /// Panics if a facet normal does not have the set's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn intersection_witness(&self, p: &Polytope, max_splits: usize) -> Option<Witness> {
         let independent = self.gi.ncols();
@@ -142,7 +144,8 @@ impl SparsePolyZonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the set's dimension.
+    /// Panics if a facet normal does not have the set's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn containment(&self, p: &Polytope, max_splits: usize) -> Containment {
         let mut budget = max_splits;
@@ -345,6 +348,9 @@ impl Piece {
     /// The half `set` of this piece where `factor` lies between 0 and `sign`,
     /// which `split` replaced by `α_factor = (α' + sign) / 2`.
     fn half(&self, set: SparsePolyZonotope, factor: FactorId, sign: f64) -> Self {
+        // `None` only if every coefficient of the fresh factor underflowed and
+        // `compact` dropped it. `original` then takes `α' = 0`, which is still
+        // a point of this half, and `certify` checks it on the whole set.
         let fresh = set
             .ids()
             .iter()
