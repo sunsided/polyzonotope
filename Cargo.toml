@@ -42,6 +42,7 @@ rustc-args = ["-C", "target-cpu=haswell"]
 nalgebra = { version = "0.35", default-features = false, features = ["alloc", "libm"] }
 portable-atomic = "1"
 inari = { version = "2", default-features = false, optional = true }
+microlp = { version = "0.9", optional = true }
 
 [features]
 default = ["std"]
@@ -55,6 +56,9 @@ sound = []
 # operation. Needs std and x86-64 Haswell or newer (build with `-C target-cpu=haswell`) or
 # AArch64; see the README.
 sound-inari = ["sound", "std", "dep:inari"]
+# Solves linear programs too large for the built-in dense simplex with microlp, which needs
+# std. The programs only propose containment certificates; the checks stay the same.
+microlp = ["std", "dep:microlp"]
 
 [dev-dependencies]
 criterion = "0.8"

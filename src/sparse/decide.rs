@@ -6,9 +6,10 @@ use alloc::vec::Vec;
 use nalgebra::DMatrix;
 
 use crate::round;
+use crate::zonotope::containment::{Inner, Outer};
 use crate::{
     Containment, FactorId, Halfspace, Intersection, Interval, IntervalBox, Polytope,
-    SparsePolyZonotope, Witness,
+    SparsePolyZonotope, Witness, Zonotope,
 };
 
 impl SparsePolyZonotope {
@@ -116,7 +117,8 @@ impl SparsePolyZonotope {
     /// The witness at factor values `alpha` and `beta` of this set, if the
     /// enclosure of its point lies in every facet of `p`.
     fn certify(&self, p: &Polytope, alpha: Vec<f64>, beta: Vec<f64>) -> Option<Witness> {
-        let bounds = round::point_bounds(&self.c, &self.g, &self.gi, &self.e, &alpha, &beta);
+        let point = self.point_enclosure(&alpha, &beta);
+        let bounds: Vec<(f64, f64)> = point.0.iter().map(|i| (i.lo, i.hi)).collect();
         if !p
             .facets
             .iter()
@@ -125,14 +127,136 @@ impl SparsePolyZonotope {
             return None;
         }
 
-        let point = IntervalBox(
+        Some(Witness { alpha, beta, point })
+    }
+
+    /// A box around the point of the set at factor values `alpha` (one per
+    /// [`ids`](Self::ids) entry) and `beta` (one per independent generator).
+    ///
+    /// With the `sound` feature the box is rounded outward, so the exact
+    /// point lies in it; without it the box is the point evaluated in plain
+    /// `f64`. Unlike [`evaluate`](Self::evaluate), it never calls `f64::powi`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `alpha` or `beta` has the wrong length, or holds a value
+    /// outside `[-1, 1]` or NaN, since the box would then not surround a
+    /// point of the set. With `sound`, panics if a coefficient the point
+    /// uses is not finite, like the rest of the set arithmetic.
+    #[must_use]
+    pub fn point_enclosure(&self, alpha: &[f64], beta: &[f64]) -> IntervalBox {
+        assert_eq!(alpha.len(), self.id.len(), "one α per factor");
+        assert_eq!(
+            beta.len(),
+            self.gi.ncols(),
+            "one β per independent generator"
+        );
+        assert!(
+            alpha.iter().chain(beta).all(|x| (-1.0..=1.0).contains(x)),
+            "factor values must lie in [-1, 1]"
+        );
+        let bounds = round::point_bounds(&self.c, &self.g, &self.gi, &self.e, alpha, beta);
+
+        IntervalBox(
             bounds
                 .iter()
                 .map(|&(lo, hi)| Interval::new(lo, hi))
                 .collect(),
-        );
+        )
+    }
 
-        Some(Witness { alpha, beta, point })
+    /// Whether the set lies inside the zonotope `outer` widened by
+    /// `tolerance`, i.e. in `outer ⊕ [-tolerance, tolerance]ⁿ`, refined by
+    /// splitting.
+    ///
+    /// Each piece is enclosed by [`to_zonotope`](Self::to_zonotope) and
+    /// checked with [`Zonotope::zonotope_containment`]; the answer is
+    /// [`Containment::Inside`] once every piece is. A piece that is not
+    /// proven inside is searched for a point of *this* set (not of the
+    /// piece's enclosure) that provably lies outside, which gives
+    /// [`Containment::NotInside`]; otherwise it is split along its heaviest
+    /// factor. At most `max_splits` splits are made in total.
+    ///
+    /// A set or an `outer` zonotope with values that are not finite, or
+    /// exceed `1e150` in magnitude, gives [`Containment::Unknown`].
+    ///
+    /// # Panics
+    ///
+    /// Panics if the dimensions differ, or if `tolerance` is negative or not finite.
+    #[must_use]
+    pub fn zonotope_containment(
+        &self,
+        outer: &Zonotope,
+        tolerance: f64,
+        max_splits: usize,
+    ) -> Containment {
+        assert_eq!(self.dim(), outer.dim(), "dimensions must match");
+        assert!(
+            tolerance.is_finite() && tolerance >= 0.0,
+            "tolerance must be finite and non-negative, got {tolerance}"
+        );
+        let values = (self.c.iter().chain(&self.g).chain(&self.gi))
+            .chain(outer.center().iter().chain(outer.generators().iter()));
+        if !values.into_iter().all(|&x| crate::certify::tame(x)) {
+            return Containment::Unknown;
+        }
+        let outer = Outer::new(outer, tolerance);
+        let mut pieces = vec![Piece::whole(self)];
+        let mut splits = 0;
+        while let Some(piece) = pieces.pop() {
+            let z = piece.set.to_zonotope();
+            let inner = Inner {
+                center: z
+                    .center()
+                    .iter()
+                    .map(|&x| crate::certify::exact(x))
+                    .collect(),
+                generators: z.generators().clone(),
+            };
+            if outer.decide(&inner, 0) == Containment::Inside {
+                continue;
+            }
+            if self.has_point_outside(&outer, &piece) {
+                return Containment::NotInside;
+            }
+
+            let Some(factor) = piece.set.heaviest_factor(None) else {
+                return Containment::Unknown;
+            };
+            if splits == max_splits {
+                return Containment::Unknown;
+            }
+
+            splits += 1;
+            let (lower, upper) = piece.split(factor);
+            pieces.push(lower);
+            pieces.push(upper);
+        }
+
+        Containment::Inside
+    }
+
+    /// Whether a candidate point of `piece`, evaluated on this set, provably
+    /// lies outside `outer`: the piece's center and the corners that push
+    /// each coordinate furthest either way.
+    fn has_point_outside(&self, outer: &Outer, piece: &Piece) -> bool {
+        let n = self.dim();
+        let independent = self.gi.ncols();
+        let zeros = (
+            vec![0.0; piece.set.ids().len()],
+            vec![0.0; piece.set.independent_generators().ncols()],
+        );
+        let corners = (0..n).flat_map(|i| {
+            [1.0, -1.0].map(|s| {
+                let a = nalgebra::DVector::from_fn(n, |k, _| if k == i { s } else { 0.0 });
+                piece.set.descent_corner(&a)
+            })
+        });
+
+        core::iter::once(zeros).chain(corners).any(|(alpha, beta)| {
+            let point = self.point_enclosure(&piece.original(&alpha), &beta[..independent]);
+            outer.point_outside(&point.0)
+        })
     }
 
     /// Whether the set lies inside the polytope `p`, refined by splitting.

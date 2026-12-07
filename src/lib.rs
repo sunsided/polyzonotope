@@ -10,9 +10,11 @@ extern crate std;
 /// can use its `DVector` and `DMatrix` without keeping a version in step.
 pub use nalgebra;
 
+mod certify;
 mod constrained;
 mod interval;
 mod interval_matrix;
+mod lp;
 mod polytope;
 mod reduce;
 mod round;

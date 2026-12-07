@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc b0482313d1da5d786c356713330b2a79c6e41860e27c7436e8165b768894416c # shrinks to outer = Zonotope { center: VecStorage { data: [0.0, 0.0], nrows: Dyn(2), ncols: Const }, generators: VecStorage { data: [-0.5906102589433656, 0.3356514932458999, -0.8900080222124154, -0.5614719225837491, -0.520856189809411, -0.9372219278446352, -0.37698077263845553, -0.6792708360223821], nrows: Dyn(2), ncols: Dyn(4) } }, lambda = 0.8487327603675608

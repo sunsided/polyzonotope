@@ -216,3 +216,23 @@ fn exact_operations_add_no_error_generators() {
     let doubled = z.linear_map(&DMatrix::from_row_slice(2, 2, &[2.0, 0.0, 0.5, 1.0]));
     assert_eq!(doubled.num_generators(), 2);
 }
+
+/// Generators `0.5` and `0.5 + 2⁻⁵³` reach `1 + 2⁻⁵³`, just outside `[-1, 1]`,
+/// but their `f64` sum rounds to exactly 1, so an unrounded row-sum check
+/// would accept the certificate. Sound mode must not claim `Inside`.
+#[test]
+fn containment_certificate_rounds_up() {
+    let outer = Zonotope::new(DVector::zeros(1), DMatrix::from_element(1, 1, 1.0));
+    let b = 0.5 + 2f64.powi(-53);
+    let inner = Zonotope::new(DVector::zeros(1), DMatrix::from_row_slice(1, 2, &[0.5, b]));
+    assert_eq!(0.5 + b, 1.0, "plain f64 rounds the overshoot away");
+
+    assert_ne!(
+        inner.zonotope_containment(&outer, 0.0, 100),
+        polyzonotope::Containment::Inside
+    );
+    assert_ne!(
+        outer.contains_point(&DVector::from_element(1, 1.0f64.next_up())),
+        polyzonotope::Containment::Inside
+    );
+}
