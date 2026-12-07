@@ -8,3 +8,4 @@ mod properties;
 #[cfg(feature = "sound")]
 mod sound;
 mod strategies;
+mod zonotope_containment;

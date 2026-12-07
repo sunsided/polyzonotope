@@ -1,5 +1,7 @@
 //! Zonotopes: affine images of a hypercube, closed under linear maps and Minkowski sums.
 
+pub(crate) mod containment;
+
 use alloc::vec::Vec;
 
 use nalgebra::{DMatrix, DVector};

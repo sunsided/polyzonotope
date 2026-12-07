@@ -60,6 +60,9 @@ Dependent factors carry global `FactorId`s, so sets derived from the same uncert
 | `interval_map(&IntervalMatrix)`, also on `Zonotope` | sound enclosure: the center map is exact, the radius becomes a box |
 | `intersection(&polytope, max_splits)`, `containment(&polytope, max_splits)`, also on `Zonotope` | three-valued check: `Disjoint` / `Inside` are proofs, the other answers are not |
 | `intersection_witness(&polytope, max_splits)`, also on `Zonotope` | a point of the set inside the polytope, with its factor values; certified with the `sound` feature |
+| `Zonotope::contains_point(&p)`, `Zonotope::zonotope_containment(&outer, tolerance, max_nodes)` | three-valued check: `Inside` and `NotInside` are both proofs, rigorous with the `sound` feature |
+| `zonotope_containment(&outer, tolerance, max_splits)` | the same against a zonotope, refined by splitting; `Inside` and `NotInside` are proofs |
+| `point_enclosure(alpha, beta)` | a box around one point of the set; rounded outward with the `sound` feature |
 | `split_pieces(splits)`, `Zonotope::polygon` (2-D) | exact pieces; a polygon outline for drawing |
 
 `ConstrainedPolyZonotope` (Kochdumper & Althoff 2023) restricts a sparse polynomial zonotope to the factor values where a polynomial constraint vanishes:
@@ -89,7 +92,15 @@ A `Polytope` is an intersection of `Halfspace`s `{ x | aᵀx <= d }`, and `Polyt
 - `Intersection::Intersects` and `Containment::NotInside` rest on a witness point, evaluated in plain `f64`. Near the boundary they are not certified.
 - `Unknown` means the split budget ran out, or the remaining piece has nothing left to split.
 
-Where safety is at stake, accept only the proofs. Both checks split the set (`max_splits` in total) until they can decide. A zonotope against a single halfspace needs no splits. Points inside a zonotope, and one zonotope inside another, need linear programming and are not covered.
+Where safety is at stake, accept only the proofs. Both checks split the set (`max_splits` in total) until they can decide. A zonotope against a single halfspace needs no splits.
+
+Containment in a zonotope is co-NP-complete in general, so `zonotope_containment` is three-valued as well, but both of its definite answers are proofs:
+
+- `Inside` comes from a certificate after Sadraddini and Tedrake: a matrix `Γ` with `[G₁, c₁ − c₂] = G₂ Γ` whose rows of `|Γ|` sum to at most 1. It is sufficient, not necessary: exact when the outer zonotope is a parallelotope, otherwise within a factor `√(m + 1)` of the true scale for `m` inner generators.
+- `NotInside` comes from a direction in which the inner set reaches further than the outer one. Such a direction always exists when containment fails; the candidates are the outer facet normals (enumerated in low dimensions, sampled otherwise) and the duals of the certificate's linear program.
+- `Unknown` is left for sets that touch or nearly touch. A small `tolerance` helps; `max_nodes` adds an exact search over the inner zonotope's vertices (Kulmburg, Brkan & Althoff 2024), exponential in its generator count.
+
+The linear programs run in a small dense simplex that works without `std`. The `microlp` feature hands programs too large for it to microlp. Neither solver is trusted: every certificate and every separating direction is checked with outward rounding before it counts.
 
 ## Usage
 
