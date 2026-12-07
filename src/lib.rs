@@ -6,6 +6,10 @@ extern crate alloc;
 #[cfg(feature = "std")]
 extern crate std;
 
+/// The `nalgebra` version this crate's API is built on, so that dependents
+/// can use its `DVector` and `DMatrix` without keeping a version in step.
+pub use nalgebra;
+
 mod constrained;
 mod interval;
 mod interval_matrix;
@@ -18,7 +22,7 @@ mod zonotope;
 pub use constrained::ConstrainedPolyZonotope;
 pub use interval::{Interval, IntervalBox};
 pub use interval_matrix::IntervalMatrix;
-pub use polytope::{Containment, Halfspace, Intersection, Polytope};
+pub use polytope::{Containment, Halfspace, Intersection, Polytope, Witness};
 pub use reduce::Reduction;
 pub use sparse::{FactorId, ShapeError, SparsePolyZonotope};
 pub use zonotope::Zonotope;

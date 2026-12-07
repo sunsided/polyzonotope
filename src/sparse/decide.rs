@@ -5,7 +5,11 @@ use alloc::vec::Vec;
 
 use nalgebra::DMatrix;
 
-use crate::{Containment, FactorId, Halfspace, Intersection, Polytope, SparsePolyZonotope};
+use crate::round;
+use crate::{
+    Containment, FactorId, Halfspace, Intersection, Interval, IntervalBox, Polytope,
+    SparsePolyZonotope, Witness,
+};
 
 impl SparsePolyZonotope {
     /// Whether the set meets the polytope `p`, refined by splitting.
@@ -20,25 +24,84 @@ impl SparsePolyZonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the set's dimension.
+    /// Panics if a facet normal does not have the set's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn intersection(&self, p: &Polytope, max_splits: usize) -> Intersection {
-        let mut pieces = vec![self.clone()];
+        let found = self.branch_and_bound(p, max_splits, |piece| {
+            piece
+                .set
+                .candidates(p)
+                .iter()
+                .any(|(alpha, beta)| p.contains(&piece.set.evaluate(alpha, beta), 0.0))
+                .then_some(())
+        });
+
+        match found {
+            Ok(()) => Intersection::Intersects,
+            Err(verdict) => verdict,
+        }
+    }
+
+    /// A point of the set that lies in the polytope `p`, with the factor
+    /// values that give it; see [`Witness`].
+    ///
+    /// Runs the same branch and bound as [`intersection`](Self::intersection),
+    /// but evaluates each candidate point on this set rather than on the split
+    /// piece, and accepts it only if its enclosure lies in every facet of `p`.
+    /// With the `sound` feature that check is rounded outward, so the witness
+    /// certifies the intersection; a point too close to the boundary for the
+    /// rounding is not accepted. `None` means the set is disjoint from `p` or
+    /// no certified point was found within `max_splits` splits; ask
+    /// [`intersection`](Self::intersection) which one.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a facet normal does not have the set's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
+    #[must_use]
+    pub fn intersection_witness(&self, p: &Polytope, max_splits: usize) -> Option<Witness> {
+        let independent = self.gi.ncols();
+        self.branch_and_bound(p, max_splits, |piece| {
+            piece
+                .set
+                .candidates(p)
+                .into_iter()
+                .find_map(|(alpha, beta)| {
+                    self.certify(p, piece.original(&alpha), beta[..independent].to_vec())
+                })
+        })
+        .ok()
+    }
+
+    /// Splits the set until `found` accepts a piece that may meet `p`.
+    ///
+    /// Pieces that lie beyond a facet of `p` are discarded. Gives
+    /// [`Intersection::Disjoint`] once every piece is discarded, and
+    /// [`Intersection::Unknown`] when the `max_splits` budget runs out or a
+    /// piece has no factor left to split.
+    fn branch_and_bound<W>(
+        &self,
+        p: &Polytope,
+        max_splits: usize,
+        mut found: impl FnMut(&Piece) -> Option<W>,
+    ) -> Result<W, Intersection> {
+        let mut pieces = vec![Piece::whole(self)];
         let mut splits = 0;
         while let Some(piece) = pieces.pop() {
-            if p.facets.iter().any(|h| piece.lies_beyond(h)) {
+            if p.facets.iter().any(|h| piece.set.lies_beyond(h)) {
                 continue;
             }
 
-            if piece.witnesses(p).iter().any(|x| p.contains(x, 0.0)) {
-                return Intersection::Intersects;
+            if let Some(w) = found(&piece) {
+                return Ok(w);
             }
 
-            let Some(factor) = piece.heaviest_factor(None) else {
-                return Intersection::Unknown;
+            let Some(factor) = piece.set.heaviest_factor(None) else {
+                return Err(Intersection::Unknown);
             };
             if splits == max_splits {
-                return Intersection::Unknown;
+                return Err(Intersection::Unknown);
             }
 
             splits += 1;
@@ -47,7 +110,29 @@ impl SparsePolyZonotope {
             pieces.push(upper);
         }
 
-        Intersection::Disjoint
+        Err(Intersection::Disjoint)
+    }
+
+    /// The witness at factor values `alpha` and `beta` of this set, if the
+    /// enclosure of its point lies in every facet of `p`.
+    fn certify(&self, p: &Polytope, alpha: Vec<f64>, beta: Vec<f64>) -> Option<Witness> {
+        let bounds = round::point_bounds(&self.c, &self.g, &self.gi, &self.e, &alpha, &beta);
+        if !p
+            .facets
+            .iter()
+            .all(|h| round::dot_up(&h.normal, &bounds) <= h.offset)
+        {
+            return None;
+        }
+
+        let point = IntervalBox(
+            bounds
+                .iter()
+                .map(|&(lo, hi)| Interval::new(lo, hi))
+                .collect(),
+        );
+
+        Some(Witness { alpha, beta, point })
     }
 
     /// Whether the set lies inside the polytope `p`, refined by splitting.
@@ -59,7 +144,8 @@ impl SparsePolyZonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the set's dimension.
+    /// Panics if a facet normal does not have the set's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn containment(&self, p: &Polytope, max_splits: usize) -> Containment {
         let mut budget = max_splits;
@@ -139,20 +225,17 @@ impl SparsePolyZonotope {
         self.along(h).interval_hull().0[0].lo > h.offset
     }
 
-    /// Candidate points of the set inside `p`: the center (all factors zero)
-    /// and, per facet, the corner that minimises `aᵀ x` for a zonotope.
-    fn witnesses(&self, p: &Polytope) -> Vec<nalgebra::DVector<f64>> {
-        let zeros = (
+    /// Factor values `(α, β)` of candidate points of the set inside `p`: the
+    /// center (all factors zero) and, per facet, the corner that minimises
+    /// `aᵀ x` for a zonotope.
+    fn candidates(&self, p: &Polytope) -> Vec<(Vec<f64>, Vec<f64>)> {
+        let center = (
             vec![0.0; self.ids().len()],
             vec![0.0; self.independent_generators().ncols()],
         );
-        let mut points = vec![self.evaluate(&zeros.0, &zeros.1)];
-        for h in &p.facets {
-            let (alpha, beta) = self.descent_corner(&h.normal);
-            points.push(self.evaluate(&alpha, &beta));
-        }
+        let corners = p.facets.iter().map(|h| self.descent_corner(&h.normal));
 
-        points
+        core::iter::once(center).chain(corners).collect()
     }
 
     /// Factor values that push `aᵀ x` down: each `β` and each `α_k` that
@@ -205,5 +288,105 @@ impl SparsePolyZonotope {
             .filter(|&(k, w)| w > 0.0 && self.can_split_row(k))
             .max_by(|x, y| x.1.total_cmp(&y.1))
             .map(|(k, _)| self.ids()[k])
+    }
+}
+
+/// A piece of a set during branch and bound, and how its dependent factors
+/// map back to those of the set it was split from.
+struct Piece {
+    /// The piece itself.
+    set: SparsePolyZonotope,
+    /// One entry per factor of the original set, in the order of its ids.
+    origins: Vec<Origin>,
+}
+
+/// Where one factor of the original set went: `α = scale · α' + offset` for
+/// the piece's factor `α'`.
+///
+/// Splits halve the scale and shift the offset by powers of two, so both stay
+/// exact for any practical number of splits.
+#[derive(Clone, Copy)]
+struct Origin {
+    /// The piece's factor `α'`, or `None` once the piece no longer depends on
+    /// it; `α'` is then taken as zero.
+    current: Option<FactorId>,
+    /// Factor of `α'`.
+    scale: f64,
+    /// Value of `α` at `α' = 0`.
+    offset: f64,
+}
+
+impl Piece {
+    /// The whole set, with every factor mapped to itself.
+    fn whole(set: &SparsePolyZonotope) -> Self {
+        let origins = set
+            .ids()
+            .iter()
+            .map(|&id| Origin {
+                current: Some(id),
+                scale: 1.0,
+                offset: 0.0,
+            })
+            .collect();
+
+        Self {
+            set: set.clone(),
+            origins,
+        }
+    }
+
+    /// [`SparsePolyZonotope::split`] of the piece, with the origins updated.
+    fn split(&self, factor: FactorId) -> (Self, Self) {
+        let (lower, upper) = self.set.split(factor);
+
+        (
+            self.half(lower, factor, -1.0),
+            self.half(upper, factor, 1.0),
+        )
+    }
+
+    /// The half `set` of this piece where `factor` lies between 0 and `sign`,
+    /// which `split` replaced by `α_factor = (α' + sign) / 2`.
+    fn half(&self, set: SparsePolyZonotope, factor: FactorId, sign: f64) -> Self {
+        // `None` only if every coefficient of the fresh factor underflowed and
+        // `compact` dropped it. `original` then takes `α' = 0`, which is still
+        // a point of this half, and `certify` checks it on the whole set.
+        let fresh = set
+            .ids()
+            .iter()
+            .copied()
+            .find(|id| !self.set.ids().contains(id));
+        let origins = self
+            .origins
+            .iter()
+            .map(|&o| {
+                if o.current == Some(factor) {
+                    let half = o.scale / 2.0;
+                    Origin {
+                        current: fresh,
+                        scale: half,
+                        offset: o.offset + sign * half,
+                    }
+                } else {
+                    o
+                }
+            })
+            .collect();
+
+        Self { set, origins }
+    }
+
+    /// The original set's dependent factor values for the piece's values `alpha`.
+    fn original(&self, alpha: &[f64]) -> Vec<f64> {
+        self.origins
+            .iter()
+            .map(|o| {
+                let value = o
+                    .current
+                    .and_then(|id| self.set.ids().iter().position(|&x| x == id))
+                    .map_or(0.0, |k| alpha[k]);
+                o.scale * value + o.offset
+            })
+            .collect()
     }
 }

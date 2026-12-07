@@ -9,7 +9,7 @@ use crate::reduce::{self, Reduction};
 use crate::round::{self, RowErrors};
 use crate::{
     Containment, Intersection, Interval, IntervalBox, IntervalMatrix, Polytope, SparsePolyZonotope,
-    hcat,
+    Witness, hcat,
 };
 
 /// `Z = { c + G β | β ∈ [-1, 1]^m }`.
@@ -198,10 +198,34 @@ impl Zonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the zonotope's dimension.
+    /// Panics if a facet normal does not have the zonotope's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn intersection(&self, p: &Polytope, max_splits: usize) -> Intersection {
         SparsePolyZonotope::from_zonotope(self).intersection(p, max_splits)
+    }
+
+    /// A point of the zonotope that lies in the polytope `p`; see
+    /// [`SparsePolyZonotope::intersection_witness`].
+    ///
+    /// The witness has no dependent factors: its
+    /// [`beta`](Witness::beta) holds one value per generator, so
+    /// [`evaluate`](Self::evaluate) on it gives the point.
+    ///
+    /// # Panics
+    ///
+    /// Panics if a facet normal does not have the zonotope's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
+    #[must_use]
+    pub fn intersection_witness(&self, p: &Polytope, max_splits: usize) -> Option<Witness> {
+        // `from_zonotope` turns generator `j` into the dependent factor `ids()[j]`.
+        let w = SparsePolyZonotope::from_zonotope(self).intersection_witness(p, max_splits)?;
+
+        Some(Witness {
+            alpha: Vec::new(),
+            beta: w.alpha,
+            point: w.point,
+        })
     }
 
     /// Whether the zonotope lies inside the polytope `p`; see
@@ -210,7 +234,8 @@ impl Zonotope {
     ///
     /// # Panics
     ///
-    /// Panics if a facet normal does not have the zonotope's dimension.
+    /// Panics if a facet normal does not have the zonotope's dimension. With the
+    /// `sound` feature, also panics if a facet normal has a NaN or infinite entry.
     #[must_use]
     pub fn containment(&self, p: &Polytope, max_splits: usize) -> Containment {
         SparsePolyZonotope::from_zonotope(self).containment(p, max_splits)

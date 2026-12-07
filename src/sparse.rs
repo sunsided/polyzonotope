@@ -894,7 +894,7 @@ fn powu(x: f64, n: u32) -> f64 {
 }
 
 /// `x^n` by repeated squaring, in `O(log n)` multiplications; `x^0` is 1, also for `x = 0`.
-fn pow_by_squaring(mut x: f64, mut n: u32) -> f64 {
+pub(crate) fn pow_by_squaring(mut x: f64, mut n: u32) -> f64 {
     let mut acc = 1.0;
     while n > 0 {
         if n & 1 == 1 {

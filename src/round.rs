@@ -20,11 +20,15 @@ use sound as backend;
 #[cfg(not(feature = "sound"))]
 use plain as backend;
 
-pub(crate) use backend::{add_down, add_up, div_bounds, mid_rad, mul_bounds, residual_bound};
+pub(crate) use backend::{
+    add_down, add_up, div_bounds, dot_up, mid_rad, mul_bounds, point_bounds, residual_bound,
+};
 
 /// Outward-rounded arithmetic on top of [`inari`].
 #[cfg(feature = "sound")]
 mod sound {
+    use alloc::vec::Vec;
+
     use inari::Interval;
     use nalgebra::{DMatrix, DVector};
 
@@ -140,6 +144,60 @@ mod sound {
         split(Interval::try_from((lo, hi)).expect("interval bounds must be finite in sound mode"))
     }
 
+    /// `x^n` by repeated squaring; `x^0` is 1.
+    fn pow(mut x: Interval, mut n: u32) -> Interval {
+        let mut acc = point(1.0);
+        while n > 0 {
+            if n & 1 == 1 {
+                acc *= x;
+            }
+            x = x * x;
+            n >>= 1;
+        }
+
+        acc
+    }
+
+    /// Per dimension, bounds of `c + GI β + Σ_j G[:, j] Π_k α_k^E[k, j]`, rounded outward.
+    pub(crate) fn point_bounds(
+        c: &DVector<f64>,
+        g: &DMatrix<f64>,
+        gi: &DMatrix<f64>,
+        e: &DMatrix<u32>,
+        alpha: &[f64],
+        beta: &[f64],
+    ) -> Vec<(f64, f64)> {
+        let monomials: Vec<Interval> = (0..g.ncols())
+            .map(|j| {
+                alpha
+                    .iter()
+                    .zip(e.column(j).iter())
+                    .fold(point(1.0), |acc, (&a, &d)| acc * pow(point(a), d))
+            })
+            .collect();
+
+        (0..c.len())
+            .map(|i| {
+                let acc = (0..gi.ncols()).fold(point(c[i]), |acc, j| {
+                    point(gi[(i, j)]).mul_add(point(beta[j]), acc)
+                });
+                let acc =
+                    (0..g.ncols()).fold(acc, |acc, j| point(g[(i, j)]).mul_add(monomials[j], acc));
+                (acc.inf(), acc.sup())
+            })
+            .collect()
+    }
+
+    /// An upper bound of `aᵀ x` over the box whose per-dimension bounds are `x`.
+    pub(crate) fn dot_up(a: &DVector<f64>, x: &[(f64, f64)]) -> f64 {
+        a.iter()
+            .zip(x)
+            .fold(point(0.0), |acc, (&ai, &(lo, hi))| {
+                point(ai).mul_add(closed(lo, hi), acc)
+            })
+            .sup()
+    }
+
     /// `M X`, with the rounding error of each entry recorded on its row.
     pub(crate) fn mat_mul(
         m: &DMatrix<f64>,
@@ -170,6 +228,8 @@ mod sound {
 /// Plain `f64` arithmetic: every error bound is zero.
 #[cfg(not(feature = "sound"))]
 mod plain {
+    use alloc::vec::Vec;
+
     use nalgebra::{DMatrix, DVector};
 
     use super::RowErrors;
@@ -236,6 +296,33 @@ mod plain {
     /// Midpoint and half width of `[lo, hi]`.
     pub(crate) fn mid_rad(lo: f64, hi: f64) -> (f64, f64) {
         (f64::midpoint(lo, hi), (hi - lo) / 2.0)
+    }
+
+    /// Per dimension, `c + GI β + Σ_j G[:, j] Π_k α_k^E[k, j]` in plain `f64`, as
+    /// a degenerate pair of bounds.
+    pub(crate) fn point_bounds(
+        c: &DVector<f64>,
+        g: &DMatrix<f64>,
+        gi: &DMatrix<f64>,
+        e: &DMatrix<u32>,
+        alpha: &[f64],
+        beta: &[f64],
+    ) -> Vec<(f64, f64)> {
+        let monomials = DVector::from_fn(g.ncols(), |j, _| {
+            alpha
+                .iter()
+                .zip(e.column(j).iter())
+                .map(|(&a, &d)| crate::sparse::pow_by_squaring(a, d))
+                .product::<f64>()
+        });
+        let p = c + gi * DVector::from_column_slice(beta) + g * monomials;
+
+        p.iter().map(|&x| (x, x)).collect()
+    }
+
+    /// `aᵀ x` at the lower bounds of `x`, taken as its own upper bound.
+    pub(crate) fn dot_up(a: &DVector<f64>, x: &[(f64, f64)]) -> f64 {
+        a.iter().zip(x).map(|(&ai, &(lo, _))| ai * lo).sum()
     }
 
     /// `M X` by nalgebra.
