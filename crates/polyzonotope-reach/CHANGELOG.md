@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.0](https://github.com/sunsided/polyzonotope/compare/polyzonotope-reach-v0.1.3...polyzonotope-reach-v0.2.0) - 2026-12-07
+
+### Changed
+
+- Cover the collision branches from review
+- Prove collisions from reachable sets
+- Make sound mode work without std
+
 ### Added
 
 - `NonlinearReach::first_inside` and `LinearReach::first_inside` prove collisions: they step until a step's sets fit inside one of the given obstacles and return a `Collision` with the step, the obstacle, the time and a box around the states then; with `sound` it holds for every solution from the start set

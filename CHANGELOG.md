@@ -7,6 +7,39 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0](https://github.com/sunsided/polyzonotope/compare/v0.4.2...v0.5.0) - 2026-12-07
+
+### Added
+
+- Add the intersection witness to zonotopes
+- Add a certified intersection witness
+
+### Changed
+
+- Cover the collision branches from review
+- Prove collisions from reachable sets
+- Keep the simplex accurate over long runs
+- Answer Unknown for a sparse set that is not finite
+- Keep the containment checks clear of overflow
+- Answer Unknown for an unbounded outer zonotope
+- Check perturbed containment certificates against the truth
+- Prove containment in zonotopes
+- Pin the finite bounds of unbounded products and quotients
+- Keep operations with an infinite operand exact
+- Build the whole workspace for Cortex-M0 with sound
+- Make sound mode work without std
+- Re-export nalgebra and add a certified intersection witness ([#40](https://github.com/sunsided/polyzonotope/pull/40))
+- Document the sound-mode panic on non-finite facet normals
+- Re-export nalgebra from the crate root
+
+### Fixed
+
+- Fix the rustdoc link to a function-local constant
+
+### Security
+
+- Harden the containment checks
+
 ### Changed
 
 - `sound` no longer needs `std` or inari: outward rounding now comes from error-free transformations (`TwoSum`, `TwoProduct`) with `f64::next_up`/`next_down`, so sound mode also runs on Cortex-M; exact operations still add no error generators
