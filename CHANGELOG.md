@@ -7,18 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- `sound` no longer needs `std` or inari: outward rounding now comes from error-free transformations (`TwoSum`, `TwoProduct`) with `f64::next_up`/`next_down`, so sound mode also runs on Cortex-M; exact operations still add no error generators
-- The inari backend moved to the new `sound-inari` feature (needs `std` and x86-64 Haswell or AArch64), in both crates
+## [0.5.0](https://github.com/sunsided/polyzonotope/compare/v0.4.2...v0.5.0) - 2026-12-07
 
 ### Added
 
-- Re-export `nalgebra` from the crate root, so dependents use the same version as this crate ([#39](https://github.com/sunsided/polyzonotope/issues/39))
 - `Zonotope::contains_point` and `Zonotope::zonotope_containment`: proven point and zonotope-in-zonotope containment. `Inside` comes from a Sadraddini–Tedrake certificate and `NotInside` from a separating direction, both checked with outward rounding; an optional depth-first vertex search decides the remaining cases within a node budget
 - `SparsePolyZonotope::zonotope_containment`, the same refined by splitting, and `SparsePolyZonotope::point_enclosure`, a box around one point of the set
 - The `microlp` feature (needs `std`) solves the certificate programs that are too large for the built-in dense simplex
 - `SparsePolyZonotope::intersection_witness` and `Zonotope::intersection_witness`, a point of the set inside a polytope with its factor values, certified with the `sound` feature ([#37](https://github.com/sunsided/polyzonotope/issues/37))
+- Re-export `nalgebra` from the crate root, so dependents use the same version as this crate ([#39](https://github.com/sunsided/polyzonotope/issues/39))
+
+### Changed
+
+- Breaking: `sound` no longer enables `std` or pulls in inari: outward rounding now comes from error-free transformations (`TwoSum`, `TwoProduct`) with `f64::next_up`/`next_down`, so sound mode also runs on Cortex-M; exact operations still add no error generators
+- The inari backend moved to the new `sound-inari` feature (needs `std` and x86-64 Haswell or AArch64), in both crates
 
 ## [0.4.2](https://github.com/sunsided/polyzonotope/compare/v0.4.1...v0.4.2) - 2026-11-22
 
