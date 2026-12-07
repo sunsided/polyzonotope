@@ -301,6 +301,21 @@ fn non_finite_values_are_unknown() {
         Containment::Unknown
     );
 
+    let huge = zonotope(&[0.0, 0.0], &[1e308, 1e308, 1e308, -1e308]);
+    let small = zonotope(&[0.0, 0.0], &[0.1, 0.0, 0.0, 0.1]);
+    assert_eq!(
+        small.zonotope_containment(&huge, 0.0, 10),
+        Containment::Unknown
+    );
+    assert_eq!(
+        small.zonotope_containment(
+            &small.linear_map(&(DMatrix::identity(2, 2) * 1e300)),
+            0.0,
+            10
+        ),
+        Containment::Unknown
+    );
+
     let unbounded = Zonotope::new(
         DVector::zeros(1),
         DMatrix::from_element(1, 1, f64::INFINITY),

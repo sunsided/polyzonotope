@@ -23,6 +23,16 @@ use nalgebra::DMatrix;
 
 use crate::{Interval, round};
 
+/// Largest magnitude the checks accept in their data: a product of two such
+/// values, and a sum of many products, stays far from overflow, which would
+/// turn an interval into one the arithmetic cannot represent.
+pub(crate) const MAX_MAGNITUDE: f64 = 1e150;
+
+/// Whether `x` is finite and at most [`MAX_MAGNITUDE`] in magnitude.
+pub(crate) fn tame(x: f64) -> bool {
+    x.abs() <= MAX_MAGNITUDE
+}
+
 /// The degenerate interval `[x, x]` around an exact `f64`.
 pub(crate) fn exact(x: f64) -> Interval {
     Interval { lo: x, hi: x }
@@ -111,7 +121,7 @@ impl Basis {
 
         let b = g.select_columns(&cols);
         let inverse = b.clone().try_inverse()?;
-        if inverse.iter().any(|x| !x.is_finite()) {
+        if !inverse.iter().all(|&x| tame(x)) {
             return None;
         }
         let contraction = (0..n)
@@ -172,7 +182,9 @@ pub(crate) fn check_inside(
     gamma: &DMatrix<f64>,
 ) -> bool {
     if gamma.shape() != (outer_g.ncols(), columns.len())
-        || gamma.iter().any(|x| !x.is_finite())
+        // An entry beyond 1 already breaks its row sum; rejecting it here also keeps
+        // the products below from overflowing.
+        || gamma.iter().any(|x| x.is_nan() || x.abs() > 1.0)
         || columns
             .iter()
             .flatten()
@@ -238,15 +250,22 @@ pub(crate) fn support_down(c: &[Interval], g: &DMatrix<f64>, y: &[f64]) -> f64 {
 /// Whether direction `y` separates the inner zonotope `(c₁, G₁)` from the
 /// outer one `(c₂, G₂)` widened by `tolerance`: some point of the inner one
 /// lies outside the outer one.
+///
+/// `y` is scaled to a largest entry of 1 first, which changes no answer but
+/// keeps its products with the data from overflowing.
 pub(crate) fn separates(
     inner: (&[Interval], &DMatrix<f64>),
     outer: (&[Interval], &DMatrix<f64>),
     tolerance: f64,
     y: &[f64],
 ) -> bool {
-    y.iter().all(|v| v.is_finite())
-        && y.iter().any(|&v| v != 0.0)
-        && support_down(inner.0, inner.1, y) > support_up(outer.0, outer.1, tolerance, y)
+    let largest = y.iter().fold(0.0_f64, |acc, v| acc.max(v.abs()));
+    if !(largest.is_finite() && largest > 0.0) {
+        return false;
+    }
+    let y: Vec<f64> = y.iter().map(|v| v / largest).collect();
+
+    support_down(inner.0, inner.1, &y) > support_up(outer.0, outer.1, tolerance, &y)
 }
 
 #[cfg(test)]

@@ -176,8 +176,8 @@ impl SparsePolyZonotope {
     /// [`Containment::NotInside`]; otherwise it is split along its heaviest
     /// factor. At most `max_splits` splits are made in total.
     ///
-    /// An `outer` zonotope with values that are not finite gives
-    /// [`Containment::Unknown`].
+    /// An `outer` zonotope with values that are not finite, or exceed `1e150`
+    /// in magnitude, gives [`Containment::Unknown`].
     ///
     /// # Panics
     ///
@@ -198,7 +198,7 @@ impl SparsePolyZonotope {
             .center()
             .iter()
             .chain(outer.generators().iter())
-            .all(|x| x.is_finite())
+            .all(|&x| crate::certify::tame(x))
         {
             return Containment::Unknown;
         }

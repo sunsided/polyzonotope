@@ -31,7 +31,8 @@ impl Zonotope {
     /// the zonotope as stored, rigorous with the `sound` feature;
     /// [`Containment::Unknown`] means neither could be shown, which happens
     /// for points on or very near the boundary, for zonotopes whose
-    /// generators do not span the space, and for values that are not finite.
+    /// generators do not span the space, and for values that are not finite
+    /// or exceed `1e150` in magnitude.
     ///
     /// # Panics
     ///
@@ -57,7 +58,8 @@ impl Zonotope {
     /// zonotope reaches further than `outer`. Both are proofs about the sets
     /// as stored, rigorous with the `sound` feature. Sets that touch, or fit
     /// with almost no room to spare, mostly give [`Containment::Unknown`];
-    /// a small `tolerance` helps.
+    /// a small `tolerance` helps. Values that are not finite, or exceed
+    /// `1e150` in magnitude, give `Unknown` as well.
     ///
     /// `max_nodes` bounds an exact depth-first search over this zonotope's
     /// vertices, tried when the certificate is not found; it costs one small
@@ -149,11 +151,11 @@ impl Outer {
     /// Decides `inner ⊆ self`: certificates first, then separations, then
     /// the vertex search within `max_nodes` nodes.
     pub(crate) fn decide(&self, inner: &Inner, max_nodes: usize) -> Containment {
-        let finite = |x: &Interval| x.lo.is_finite() && x.hi.is_finite();
-        if !(self.center.iter().all(finite)
-            && inner.center.iter().all(finite)
-            && self.generators.iter().all(|x| x.is_finite())
-            && inner.generators.iter().all(|x| x.is_finite()))
+        let tame = |x: &Interval| certify::tame(x.lo) && certify::tame(x.hi);
+        if !(self.center.iter().all(tame)
+            && inner.center.iter().all(tame)
+            && self.generators.iter().all(|&x| certify::tame(x))
+            && inner.generators.iter().all(|&x| certify::tame(x)))
         {
             return Containment::Unknown;
         }
@@ -542,6 +544,9 @@ impl Outer {
         };
 
         let xi = &x[..m];
+        if !xi.iter().all(|v| v.abs() <= 2.0) {
+            return None;
+        }
         let residual: Vec<Interval> = (0..n)
             .map(|r| {
                 let image = self
