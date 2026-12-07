@@ -239,7 +239,7 @@ impl Simplex {
     /// takes far fewer iterations than Bland's rule. After a run of
     /// degenerate steps, Bland's rule takes over until the cost moves again,
     /// which rules out cycling. The tableau is rebuilt from the original data
-    /// every [`REINVERT`] pivots, before rounding errors pile up.
+    /// every `REINVERT` pivots, before rounding errors pile up.
     fn optimise(&mut self, c: &[f64]) -> bool {
         /// Degenerate steps in a row before Bland's rule takes over.
         const STALL: usize = 50;
