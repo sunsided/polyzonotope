@@ -30,8 +30,8 @@ impl Zonotope {
     /// [`Containment::Inside`] and [`Containment::NotInside`] are proofs about
     /// the zonotope as stored, rigorous with the `sound` feature;
     /// [`Containment::Unknown`] means neither could be shown, which happens
-    /// for points on or very near the boundary and for zonotopes whose
-    /// generators do not span the space.
+    /// for points on or very near the boundary, for zonotopes whose
+    /// generators do not span the space, and for values that are not finite.
     ///
     /// # Panics
     ///
@@ -103,6 +103,9 @@ pub(crate) struct Outer {
     generators: DMatrix<f64>,
     /// Columns of `generators` that absorb residuals, if they span the space.
     basis: Option<Basis>,
+    /// A second basis from the zonotope's own generators when there is a
+    /// tolerance: a tiny tolerance makes its own basis absorb poorly.
+    fallback: Option<Basis>,
 }
 
 impl Outer {
@@ -111,21 +114,31 @@ impl Outer {
         let (n, m) = z.generators().shape();
         // With a tolerance, its generators `δ eᵢ` form the basis: their rows
         // have slack where the zonotope's own rows may be full.
-        let (generators, basis) = if tolerance > 0.0 {
+        let (generators, basis, fallback) = if tolerance > 0.0 {
             let g = hcat(z.generators(), &(DMatrix::identity(n, n) * tolerance));
             let basis = Basis::with_columns(&g, (m..m + n).collect());
-            (g, basis)
+            let fallback = Basis::new(z.generators());
+            (g, basis, fallback)
         } else {
             let g = z.generators().clone();
             let basis = Basis::new(&g);
-            (g, basis)
+            (g, basis, None)
         };
 
         Self {
             center: z.center().iter().map(|&x| exact(x)).collect(),
             generators,
             basis,
+            fallback,
         }
+    }
+
+    /// Whether `gamma` passes the check with either basis.
+    fn certifies(&self, columns: &[Vec<Interval>], gamma: &DMatrix<f64>) -> bool {
+        [&self.basis, &self.fallback]
+            .into_iter()
+            .flatten()
+            .any(|b| certify::check_inside(&self.generators, b, columns, gamma))
     }
 
     /// Dimension.
@@ -136,6 +149,14 @@ impl Outer {
     /// Decides `inner ⊆ self`: certificates first, then separations, then
     /// the vertex search within `max_nodes` nodes.
     pub(crate) fn decide(&self, inner: &Inner, max_nodes: usize) -> Containment {
+        let finite = |x: &Interval| x.lo.is_finite() && x.hi.is_finite();
+        if !(self.center.iter().all(finite)
+            && inner.center.iter().all(finite)
+            && self.generators.iter().all(|x| x.is_finite())
+            && inner.generators.iter().all(|x| x.is_finite()))
+        {
+            return Containment::Unknown;
+        }
         let columns = self.columns(inner);
         let mut directions = axes(self.dim());
 
@@ -148,7 +169,7 @@ impl Outer {
             .into_iter()
             .flatten()
             {
-                if certify::check_inside(&self.generators, basis, &columns, &gamma) {
+                if self.certifies(&columns, &gamma) {
                     return Containment::Inside;
                 }
             }
@@ -159,18 +180,12 @@ impl Outer {
 
         directions.clear();
         if let Some(gamma) = self.by_column_programs(&columns, &mut directions)
-            && self
-                .basis
-                .as_ref()
-                .is_some_and(|b| certify::check_inside(&self.generators, b, &columns, &gamma))
+            && self.certifies(&columns, &gamma)
         {
             return Containment::Inside;
         }
         if let Some(gamma) = self.by_joint_program(&columns, &mut directions)
-            && self
-                .basis
-                .as_ref()
-                .is_some_and(|b| certify::check_inside(&self.generators, b, &columns, &gamma))
+            && self.certifies(&columns, &gamma)
         {
             return Containment::Inside;
         }
@@ -682,6 +697,40 @@ mod tests {
         assert_eq!(binomial(5, 2), 10);
         assert_eq!(combinations(5, 2).len(), 10);
         assert_eq!(combinations(3, 3), vec![vec![0, 1, 2]]);
+    }
+
+    /// The joint program alone certifies a dense image `G₂ Γ₀` in six
+    /// dimensions with twelve outer generators, a program of 66 rows and
+    /// 229 columns.
+    #[test]
+    fn joint_program_in_six_dimensions() {
+        let g2 = DMatrix::from_fn(6, 12, |i, j| {
+            if i == j {
+                1.0
+            } else {
+                f64::from(u32::try_from((3 * i + 5 * j) % 7).expect("small")) / 7.0 - 0.4
+            }
+        });
+        let gamma0 = DMatrix::from_fn(12, 8, |i, j| {
+            (f64::from(u32::try_from((7 * i + 3 * j) % 11).expect("small")) - 5.2) / 60.0
+        });
+        let outer = Outer::new(&Zonotope::new(DVector::zeros(6), g2.clone()), 0.0);
+        let inner = Inner {
+            center: vec![exact(0.0); 6],
+            generators: &g2 * gamma0,
+        };
+        let columns = outer.columns(&inner);
+        let basis = outer.basis.as_ref().expect("full rank");
+
+        let gamma = outer
+            .by_joint_program(&columns, &mut Vec::new())
+            .expect("the program solves");
+        assert!(certify::check_inside(
+            &outer.generators,
+            basis,
+            &columns,
+            &gamma
+        ));
     }
 
     /// The cross product of `e₁` and `e₂` in 3-D is `e₃`.

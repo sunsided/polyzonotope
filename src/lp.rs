@@ -471,6 +471,29 @@ mod tests {
         assert!(y[0] * 3.0 > support);
     }
 
+    /// microlp agrees with the dense solver on a small program, and reports
+    /// an infeasible one as failed.
+    #[cfg(feature = "microlp")]
+    #[test]
+    fn microlp_backend() {
+        let a = DMatrix::from_row_slice(2, 3, &[1.0, 0.0, 1.0, 0.0, 1.0, 1.0]);
+        let mut lp = Lp {
+            c: vec![1.0, 0.0, 0.0],
+            a,
+            b: vec![0.5, -0.25],
+            lower: vec![-1.0; 3],
+            upper: vec![1.0; 3],
+        };
+        let LpResult::Optimal { x, y } = large::solve(&lp) else {
+            panic!("feasible program");
+        };
+        assert!((x[0] + 0.25).abs() < 1e-9, "{x:?}");
+        assert_eq!(y.len(), 2);
+
+        lp.b = vec![3.0, 3.0];
+        assert_eq!(large::solve(&lp), LpResult::Failed);
+    }
+
     /// `G ξ = d` with `ξ ∈ [-1, 1]³`, minimising `ξ₁`: the optimum is
     /// limited by the bound on `ξ₂`, not on `ξ₃`.
     #[test]

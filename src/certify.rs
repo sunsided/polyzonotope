@@ -39,6 +39,16 @@ fn mig(x: Interval) -> f64 {
     }
 }
 
+/// The larger of `a` and `b`, or NaN if either is: unlike `f64::max`, a
+/// NaN bound must fail a check, not vanish from it.
+fn nan_max(a: f64, b: f64) -> f64 {
+    if a.is_nan() || b.is_nan() {
+        f64::NAN
+    } else {
+        a.max(b)
+    }
+}
+
 /// Enclosure of `start + Σ_k a_k · b_k`.
 fn dot(
     a: impl IntoIterator<Item = f64>,
@@ -101,6 +111,9 @@ impl Basis {
 
         let b = g.select_columns(&cols);
         let inverse = b.clone().try_inverse()?;
+        if inverse.iter().any(|x| !x.is_finite()) {
+            return None;
+        }
         let contraction = (0..n)
             .map(|i| {
                 let row = (0..n).map(|j| {
@@ -114,7 +127,7 @@ impl Basis {
                 });
                 row.fold(0.0, round::add_up)
             })
-            .fold(0.0, f64::max);
+            .fold(0.0, nan_max);
         if contraction.is_nan() || contraction > 0.5 {
             return None;
         }
@@ -134,9 +147,12 @@ impl Basis {
     /// `‖B⁻¹ r‖∞ <= ‖X r‖∞ / (1 − ‖E‖∞)`.
     pub(crate) fn absorbed(&self, r: &[Interval]) -> f64 {
         let xr = mat_vec(&self.inverse, r);
-        let numerator = xr.iter().map(Interval::mag).fold(0.0, f64::max);
+        let numerator = xr.iter().map(Interval::mag).fold(0.0, nan_max);
         if numerator == 0.0 {
             return 0.0;
+        }
+        if numerator.is_nan() {
+            return f64::INFINITY;
         }
 
         (exact(numerator) / exact(self.slack)).hi
@@ -155,7 +171,13 @@ pub(crate) fn check_inside(
     columns: &[Vec<Interval>],
     gamma: &DMatrix<f64>,
 ) -> bool {
-    if gamma.shape() != (outer_g.ncols(), columns.len()) || gamma.iter().any(|x| !x.is_finite()) {
+    if gamma.shape() != (outer_g.ncols(), columns.len())
+        || gamma.iter().any(|x| !x.is_finite())
+        || columns
+            .iter()
+            .flatten()
+            .any(|x| !(x.lo.is_finite() && x.hi.is_finite()))
+    {
         return false;
     }
 
@@ -268,6 +290,27 @@ mod tests {
 
         assert!(check_inside(&g2, &basis, &inner(0.5), &gamma(0.5)));
         assert!(!check_inside(&g2, &basis, &inner(2.0), &gamma(2.0)));
+    }
+
+    /// Columns that are not finite fail the check instead of producing a
+    /// residual that counts as zero.
+    #[test]
+    fn non_finite_columns_fail() {
+        let g2 = DMatrix::identity(2, 2);
+        let basis = Basis::new(&g2).expect("full rank");
+        let columns = [alloc::vec![
+            Interval {
+                lo: f64::INFINITY,
+                hi: f64::INFINITY
+            },
+            Interval {
+                lo: f64::NEG_INFINITY,
+                hi: f64::NEG_INFINITY
+            },
+        ]];
+        let gamma = DMatrix::from_row_slice(2, 1, &[0.0, 0.0]);
+
+        assert!(!check_inside(&g2, &basis, &columns, &gamma));
     }
 
     /// A shifted square is separated along the shift.

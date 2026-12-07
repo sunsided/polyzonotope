@@ -250,3 +250,70 @@ fn point_enclosure_surrounds_the_point() {
     assert!(pz.point_enclosure(&[0.3], &[]).contains(&point, 1e-15));
     assert!(std::panic::catch_unwind(|| pz.point_enclosure(&[1.5], &[])).is_err());
 }
+
+/// `G₂ Γ₀` for a dense `Γ₀` whose rows of `|Γ₀|` sum to `scale`: inside
+/// for `scale < 1`, and no column is a multiple of an outer generator, so
+/// the certificate has to come from the linear programs.
+fn dense_image(outer: &Zonotope, columns: usize, scale: f64) -> Zonotope {
+    let m = outer.num_generators();
+    let raw = DMatrix::from_fn(m, columns, |i, j| {
+        let v = f64::from(u32::try_from((7 * i + 3 * j) % 11).expect("small")) - 5.0;
+        v + 0.37
+    });
+    let rows: Vec<f64> = raw
+        .row_iter()
+        .map(|r| r.iter().map(|x| x.abs()).sum())
+        .collect();
+    let gamma = DMatrix::from_fn(m, columns, |i, j| raw[(i, j)] / rows[i] * scale);
+    Zonotope::new(outer.center().clone(), outer.generators() * gamma)
+}
+
+/// Six dimensions, twelve outer and eight inner generators, where only the
+/// linear programs can find the certificate or the separating direction.
+#[test]
+fn six_dimensions_need_the_programs() {
+    let outer = six_d();
+    let started = std::time::Instant::now();
+
+    assert_eq!(
+        dense_image(&outer, 8, 0.9).zonotope_containment(&outer, 0.0, 0),
+        Containment::Inside
+    );
+    assert_eq!(
+        dense_image(&outer, 8, 1.5).zonotope_containment(&outer, 0.0, 0),
+        Containment::NotInside
+    );
+    eprintln!("6-D containment took {:?}", started.elapsed());
+}
+
+/// Values that are not finite give `Unknown`, never a proof or a panic.
+#[test]
+fn non_finite_values_are_unknown() {
+    let square = zonotope(&[0.0, 0.0], &[1.0, 0.0, 0.0, 1.0]);
+    let broken = zonotope(&[f64::INFINITY, 0.0], &[0.5, 0.0, 0.0, 0.5]);
+
+    assert_eq!(
+        square.contains_point(&DVector::from_row_slice(&[f64::NAN, 0.0])),
+        Containment::Unknown
+    );
+    assert_eq!(
+        broken.zonotope_containment(&square, 0.0, 10),
+        Containment::Unknown
+    );
+}
+
+/// A tiny tolerance never loses an answer the zero tolerance proves.
+#[test]
+fn tiny_tolerance_keeps_the_proof() {
+    let outer = six_d();
+    let inner = dense_image(&outer, 8, 0.9);
+
+    assert_eq!(
+        inner.zonotope_containment(&outer, 0.0, 0),
+        Containment::Inside
+    );
+    assert_eq!(
+        inner.zonotope_containment(&outer, 1e-14, 0),
+        Containment::Inside
+    );
+}
