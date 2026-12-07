@@ -156,7 +156,7 @@ tasks:
       - cargo build --no-default-features --features portable-atomic/critical-section --target thumbv6m-none-eabi
       - cargo build -p polyzonotope-reach --no-default-features --target thumbv7em-none-eabihf
       - cargo build --workspace --no-default-features --features sound --target thumbv7em-none-eabihf
-      - cargo build --no-default-features --features sound,portable-atomic/critical-section --target thumbv6m-none-eabi
+      - cargo build --workspace --no-default-features --features sound,portable-atomic/critical-section --target thumbv6m-none-eabi
 
   msrv:
     desc: Check every crate on its declared rust-version
