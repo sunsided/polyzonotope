@@ -324,6 +324,10 @@ impl Outer {
     /// Candidate (c): the Sadraddini–Tedrake program, minimising the largest
     /// row sum `t` of `|Γ|` subject to `G₂ Γ = [G₁, c₁ − c₂]`, with
     /// `Γ = P − N` and `P, N ∈ [0, 1]`. Its duals contribute directions.
+    ///
+    /// Minimising `t` already leaves every row the most slack any `Γ` can,
+    /// `1 − t`, for absorbing the residual, so shrinking the row budget and
+    /// solving again, as feasibility programs need, gains nothing here.
     #[expect(
         clippy::many_single_char_names,
         reason = "n, m, k, a, b, c, t follow the program's notation"

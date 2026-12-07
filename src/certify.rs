@@ -251,6 +251,9 @@ pub(crate) fn separates(
 
 #[cfg(test)]
 mod tests {
+    use proptest::collection::vec;
+    use proptest::prelude::*;
+
     use super::*;
 
     /// The exact vector `v` as intervals.
@@ -339,5 +342,52 @@ mod tests {
             0.0,
             &[0.0, 1.0]
         ));
+    }
+
+    /// Support `yᵀc + Σ_j |yᵀ g_j|` of the zonotope `(c, G)` in plain `f64`.
+    fn support(c: &[f64], g: &DMatrix<f64>, y: [f64; 2]) -> f64 {
+        let dot = |v: &[f64]| y[0] * v[0] + y[1] * v[1];
+        dot(c)
+            + g.column_iter()
+                .map(|col| dot(&[col[0], col[1]]).abs())
+                .sum::<f64>()
+    }
+
+    proptest! {
+        /// A perturbed certificate is accepted only for a set that really
+        /// lies inside: in 2-D, inside means no outer facet normal (each
+        /// outer generator turned by 90°) sees the inner set reach further.
+        #[test]
+        fn perturbed_certificates_are_never_wrong(
+            g2 in vec(-1.0..1.0f64, 6),
+            gamma in vec(-0.5..0.5f64, 9),
+            noise in vec(-0.05..0.05f64, 6),
+            gamma_noise in vec(-0.05..0.05f64, 9),
+        ) {
+            let g2 = DMatrix::from_column_slice(2, 3, &g2);
+            let Some(basis) = Basis::new(&g2) else {
+                return Ok(());
+            };
+            let gamma = DMatrix::from_column_slice(3, 3, &gamma);
+            // The inner columns `[G₁, c₁ − c₂]`, pushed off `G₂ Γ`.
+            let v = &g2 * &gamma + DMatrix::from_column_slice(2, 3, &noise);
+            let columns: Vec<Vec<Interval>> = v
+                .column_iter()
+                .map(|col| col.iter().map(|&x| exact(x)).collect())
+                .collect();
+            let proposal = gamma + DMatrix::from_column_slice(3, 3, &gamma_noise);
+
+            if check_inside(&g2, &basis, &columns, &proposal) {
+                let inner_g = v.columns(0, 2).into_owned();
+                let shift = [v[(0, 2)], v[(1, 2)]];
+                for g in g2.column_iter() {
+                    for y in [[-g[1], g[0]], [g[1], -g[0]]] {
+                        let reach = support(&shift, &inner_g, y);
+                        let room = support(&[0.0, 0.0], &g2, y);
+                        prop_assert!(reach <= room + 1e-12, "accepted, but {reach} > {room}");
+                    }
+                }
+            }
+        }
     }
 }
