@@ -95,7 +95,7 @@ Where safety is at stake, accept only the proofs. Both checks split the set (`ma
 The parabola arc `{ (α, α²) | α ∈ [-1, 1] }` is a curved set that no zonotope represents exactly:
 
 ```rust
-use nalgebra::{DMatrix, DVector};
+use polyzonotope::nalgebra::{DMatrix, DVector};
 use polyzonotope::{FactorId, SparsePolyZonotope};
 
 let parabola = SparsePolyZonotope::new(

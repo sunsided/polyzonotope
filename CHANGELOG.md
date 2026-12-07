@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Re-export `nalgebra` from the crate root, so dependents use the same version as this crate ([#39](https://github.com/sunsided/polyzonotope/issues/39))
+
 ## [0.4.2](https://github.com/sunsided/polyzonotope/compare/v0.4.1...v0.4.2) - 2026-11-22
 
 ### Changed
