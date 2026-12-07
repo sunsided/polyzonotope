@@ -293,6 +293,10 @@ fn mul_bounds(a: f64, b: f64) -> (f64, f64) {
     }
 
     let p = a * b;
+    // An infinite operand makes the product exact: it is that infinity.
+    if a.is_infinite() || b.is_infinite() {
+        return (p, p);
+    }
     if !(a.is_finite() && b.is_finite() && is_normal_result(p)) {
         return bounds(p, Side::Either);
     }
@@ -311,7 +315,12 @@ fn mul_bounds(a: f64, b: f64) -> (f64, f64) {
 /// exact quotient is `q + remainder / mb`.
 fn div_bounds(a: f64, b: f64) -> (f64, f64) {
     let q = a / b;
-    if a == 0.0 && b != 0.0 {
+    // A zero dividend, an infinite divisor (giving ±0) and an infinite
+    // dividend over a finite divisor (giving ±∞) are all exact.
+    if (a == 0.0 && b != 0.0)
+        || (a.is_finite() && b.is_infinite())
+        || (a.is_infinite() && b.is_finite() && b != 0.0)
+    {
         return (q, q);
     }
     if !(a.is_finite() && b.is_finite() && b != 0.0 && is_normal_result(q)) {
@@ -436,6 +445,22 @@ mod tests {
         let p = half * iv(2.0, 2.0);
         assert_eq!((p.inf(), p.sup()), (f64::NEG_INFINITY, 2.0));
         assert_eq!((half * iv(0.0, 0.0)).sup(), 0.0);
+    }
+
+    /// An operation with one infinite operand is exact, as in IEEE 754, so
+    /// its result is not widened by a subnormal.
+    #[test]
+    fn infinite_operands_are_exact() {
+        let inf = f64::INFINITY;
+        assert_eq!(div_bounds(1.0, inf), (0.0, 0.0));
+        assert_eq!(div_bounds(-1.0, inf), (-0.0, -0.0));
+        assert_eq!(div_bounds(inf, -2.0), (-inf, -inf));
+        assert_eq!(mul_bounds(3.0, inf), (inf, inf));
+        assert_eq!(mul_bounds(-inf, 3.0), (-inf, -inf));
+
+        let q = Interval::try_from((1.0, 1.0)).expect("valid")
+            / Interval::try_from((1.0, inf)).expect("valid");
+        assert_eq!((q.inf(), q.sup()), (0.0, 1.0));
     }
 
     /// A divisor that contains zero gives the whole line.
