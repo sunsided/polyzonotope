@@ -147,6 +147,43 @@ assert_eq!(flowpipe.len(), 50);
 
 A refusal means that no set was proven for that step. The crate does not hand back a set it could not confirm. `reach` returns a `ReachFailure` then, which holds the steps proven before the failing one and the `ReachError` that stopped it. `ReachError` is `#[non_exhaustive]`.
 
+## Proving a collision
+
+The sets are outer bounds, so they cannot show that a trajectory avoids an obstacle, but they can show that it hits one: once a step's set fits inside the obstacle, every trajectory is in it. `first_inside` runs the steps until one of them provably fits:
+
+```rust
+use nalgebra::{DMatrix, DVector};
+use polyzonotope_reach::polyzonotope::{
+    Interval, IntervalBox, Polytope, SparsePolyZonotope, Zonotope,
+};
+use polyzonotope_reach::{NonlinearReach, NonlinearSettings, Polynomial};
+
+// x₀' = x₁, x₁' = (1 − x₀²) x₁ − x₀ + u
+let vdp = Polynomial::new(2, 1)
+    .term(0, 1.0, &[0, 1, 0])
+    .term(1, 1.0, &[0, 1, 0])
+    .term(1, -1.0, &[2, 1, 0])
+    .term(1, -1.0, &[1, 0, 0])
+    .term(1, 1.0, &[0, 0, 1]);
+let reach = NonlinearReach::new(vdp, NonlinearSettings::new(0.05));
+
+let x0 = SparsePolyZonotope::from_zonotope(&Zonotope::new(
+    DVector::from_column_slice(&[1.4, 2.4]),
+    DMatrix::zeros(2, 0),
+));
+let u = Zonotope::new(DVector::zeros(1), DMatrix::zeros(1, 0));
+let wall = Polytope::from_box(&IntervalBox(vec![
+    Interval::new(2.0, 3.0),
+    Interval::new(-5.0, 5.0),
+]));
+
+let collision = reach.first_inside(&x0, &vec![u; 60], &[wall], 4)?;
+assert!(collision.is_some_and(|c| c.obstacle == 0));
+# Ok::<(), polyzonotope_reach::ReachFailure>(())
+```
+
+A `Collision` names the step, the obstacle, the time (the end of the step if its time-point set fits, the whole step if its time-interval set does) and a box around the states then. With the `sound` feature it is a proof: every solution from `x0`, under every input signal with values in `u`, is inside the obstacle at that time. For a nonlinear system this includes that the solutions exist over every step, since a step that passes its error check keeps every trajectory in a bounded set, and the derivatives every `Dynamics` supplies make `f` locally Lipschitz. To prove that one particular initial state collides, start from a box around it, for example `SparsePolyZonotope::point_enclosure` of a point of a larger set. `LinearReach::first_inside` does the same for linear systems, with an optional reduction between steps.
+
 ## Soundness
 
 The over-approximation is sound in real arithmetic. The Taylor remainder, the time-interval corrections and the input response are all enclosed, so the sets are larger than the true reachable set, never smaller.
@@ -164,6 +201,8 @@ The linear tests compare against reference trajectories: matrix exponentials of 
 A cross-check against [CORA](https://github.com/TUMcps/CORA): `tests/cora/generate.m` steps four linear systems with CORA's `linearSys/oneStep`, ten steps each from the time-point set of the last, and writes the interval hulls to `tests/cora/reference.txt`, which `tests/cora.rs` compares against. The time-point hulls agree within 1e-5 of their width and the time-interval hulls within 1%. That gap is the state correction `F X`: under Octave, CORA cannot multiply an interval matrix with a zonotope and falls back to `F` times the interval hull of `X`, where `LinearReach` maps `X` by the center of `F` and boxes only the radius. Regenerate from the repository root with `CORA_PATH=/path/to/CORA octave --no-gui --quiet crates/polyzonotope-reach/tests/cora/generate.m`. Under Octave this needs the shims in `tests/cora/octave` of both crates. CORA itself is GPL-3.0 and is not part of this repository.
 
 The nonlinear tests run every scenario with both methods: Van der Pol with an input, a pendulum with a torque input, a cubic drift that the linearization cannot see, Van der Pol from a single point, a spring whose stiffness is the input (`∂²f/∂x∂u ≠ 0`), and a damped cubic whose pieces split and later merge. Trajectories are integrated with a fine RK4 in `f64`. Every third holds the input at its upper end, every third at its lower end, and the rest jump every sub-step. They must stay inside the time-point set at every step end and inside the time-interval set at every sub-step. For linear dynamics, a step must give the same sets as `LinearReach`. Further tests check that an oversized set is refused, that a degree-9 field that overflows `f64` is refused instead of panicking, that missing third derivatives are refused at once, that the degree stays capped over 60 steps, that splitting carries a set that one piece cannot, that a failed run keeps its proven steps, that lifting keeps a wide set narrow, and that adaptive steps shrink where a fixed step fails and grow after easy steps. The Monte Carlo checks integrate each step over its own duration.
+
+`first_inside` is checked from a single point: for Van der Pol, a box around the RK4 state at `t = 1` is hit no later than step 19, at a time whose RK4 state lies in the obstacle and in the reported box, and a far obstacle is never reported; the same for a damped rotation with `LinearReach`.
 
 In-crate mutation tests drop one error term at a time, each in a scenario built for it, and show a trajectory escaping: the quadratic error and the Hessian spread for linearization, and the static set, its cubic form, the cross term, `δᵀ H δ`, the change of the cubic term, the remainder and the input part of `δ` for polynomialization. The spreads of `J(z*)` and `H(z*)` come from rounding only, and no sampling can show them.
 

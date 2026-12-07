@@ -4,11 +4,13 @@
 
 use alloc::vec;
 use alloc::vec::Vec;
+use core::convert::Infallible;
 
 use nalgebra::{DMatrix, DVector};
-use polyzonotope::{Interval, SparsePolyZonotope, Zonotope};
+use polyzonotope::{Interval, Polytope, SparsePolyZonotope, Zonotope};
 
 use super::{Attempt, NonlinearReach, Terms, polynomialization, split};
+use crate::collision::{self, Collision};
 use crate::{Dynamics, ReachError, ReachFailure, Step};
 
 /// Adaptive step lengths: shrink the step when a time step is refused, and
@@ -126,6 +128,25 @@ enum Horizon {
     Steps(usize),
     /// Once the steps add up to this duration; the last step is cut short.
     Time(f64),
+}
+
+/// The input sets of a run.
+#[derive(Clone, Copy, Debug)]
+enum Inputs<'a> {
+    /// The same set for every step.
+    Constant(&'a Zonotope),
+    /// One set per step; the horizon must not have more steps.
+    PerStep(&'a [Zonotope]),
+}
+
+impl<'a> Inputs<'a> {
+    /// The input set of step `k`.
+    fn at(self, k: usize) -> &'a Zonotope {
+        match self {
+            Self::Constant(u) => u,
+            Self::PerStep(us) => &us[k],
+        }
+    }
 }
 
 /// The state of a run between time steps.
@@ -274,6 +295,70 @@ impl<D: Dynamics> NonlinearReach<D> {
         u: &Zonotope,
         horizon: Horizon,
     ) -> Result<Vec<Vec<Step>>, ReachFailure> {
+        self.run_until(x0, Inputs::Constant(u), horizon, |_, _| None::<Infallible>)
+            .map(|(flowpipe, _)| flowpipe)
+    }
+
+    /// The first proven collision of the trajectories from `x0` with one of
+    /// `obstacles`, with one input set per step: step `k` runs under
+    /// `inputs[k]`, and there are `inputs.len()` steps at most; `None` if no
+    /// collision was proven. For a constant input set `u`, pass
+    /// `&vec![u; steps]`. The steps are as in [`reach`](Self::reach), and the run
+    /// stops at the first step whose sets, every piece of them, are proven
+    /// inside one obstacle with [`SparsePolyZonotope::containment`] and
+    /// `max_splits` splits per piece. Time-point sets are tried first, then
+    /// time-interval sets. An obstacle with a facet that is not finite is
+    /// never reported.
+    ///
+    /// A `Some` is a proof about the sets: rigorous with the `sound`
+    /// feature, every solution from `x0` under every input signal with
+    /// values in `inputs[k]` during step `k` is inside the obstacle at every time in
+    /// [`Collision::time`]. Such solutions exist: each step checks that no
+    /// trajectory leaves its time-interval set, and solutions of dynamics
+    /// with continuous derivatives, as every [`Dynamics`] supplies, cannot
+    /// end while they stay in a bounded set. So a collision found from a box
+    /// around one possible initial state proves that this state collides.
+    ///
+    /// # Errors
+    ///
+    /// As for [`reach`](Self::reach), if a step fails before a collision is
+    /// proven.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `x0` does not have one row per state, an input set one per
+    /// input, or an obstacle one column per state.
+    pub fn first_inside(
+        &self,
+        x0: &SparsePolyZonotope,
+        inputs: &[Zonotope],
+        obstacles: &[Polytope],
+        max_splits: usize,
+    ) -> Result<Option<Collision>, ReachFailure> {
+        let mut start = Interval::point(0.0);
+        let horizon = Horizon::Steps(inputs.len());
+        let found = self.run_until(x0, Inputs::PerStep(inputs), horizon, |index, step| {
+            let collision = collision::in_step(index, start, step, obstacles, max_splits);
+            start = start + Interval::point(step.first().map_or(0.0, |s| s.duration));
+            collision
+        })?;
+
+        Ok(found.1)
+    }
+
+    /// Time steps from `x0` until `horizon`, or until `stop`, called with
+    /// the index and the pieces of every new step, returns a value.
+    ///
+    /// # Errors
+    ///
+    /// A [`ReachFailure`] with the steps proven before the one that failed.
+    fn run_until<T>(
+        &self,
+        x0: &SparsePolyZonotope,
+        inputs: Inputs<'_>,
+        horizon: Horizon,
+        mut stop: impl FnMut(usize, &[Step]) -> Option<T>,
+    ) -> Result<(Vec<Vec<Step>>, Option<T>), ReachFailure> {
         let mut run = Run {
             flowpipe: Vec::new(),
             pieces: vec![x0.clone()],
@@ -282,15 +367,20 @@ impl<D: Dynamics> NonlinearReach<D> {
             elapsed: 0.0,
         };
         while let Some(length) = next_length(horizon, &run) {
+            let u = inputs.at(run.flowpipe.len());
             if let Err(error) = self.time_step(&mut run, u, length) {
                 return Err(ReachFailure {
                     proven: run.flowpipe,
                     error,
                 });
             }
+            let index = run.flowpipe.len() - 1;
+            if let Some(found) = stop(index, &run.flowpipe[index]) {
+                return Ok((run.flowpipe, Some(found)));
+            }
         }
 
-        Ok(run.flowpipe)
+        Ok((run.flowpipe, None))
     }
 
     /// One time step of `run`, at most `length` long: shrinks and retries

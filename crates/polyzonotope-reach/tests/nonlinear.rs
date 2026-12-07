@@ -6,7 +6,7 @@
 use core::f64::consts::{FRAC_PI_2, TAU};
 
 use nalgebra::{DMatrix, DVector};
-use polyzonotope::{Interval, IntervalBox, IntervalMatrix, SparsePolyZonotope, Zonotope};
+use polyzonotope::{Interval, IntervalBox, IntervalMatrix, Polytope, SparsePolyZonotope, Zonotope};
 use polyzonotope_reach::Adaptive;
 use polyzonotope_reach::{
     Dynamics, IntervalTensor, LinearReach, LinearSystem, Method, NonlinearReach, NonlinearSettings,
@@ -929,4 +929,65 @@ fn same_flowpipe(a: &[Vec<Step>], b: &[Vec<Step>]) -> bool {
                         && p.time_interval.interval_hull() == q.time_interval.interval_hull()
                 })
         })
+}
+
+/// The box `center ± radius` as an obstacle.
+fn obstacle(center: &DVector<f64>, radius: f64) -> Polytope {
+    Polytope::from_box(&IntervalBox(
+        center
+            .iter()
+            .map(|&c| Interval::new(c - radius, c + radius))
+            .collect(),
+    ))
+}
+
+/// The RK4 state of Van der Pol without input after `steps` steps of 0.05.
+fn van_der_pol_at(x0: &DVector<f64>, steps: u32) -> DVector<f64> {
+    let mut state = x0.clone();
+    for _ in 0..steps * SUBSTEPS {
+        state = rk4(van_der_pol_f64, &state, 0.0, 0.05 / f64::from(SUBSTEPS));
+    }
+    state
+}
+
+/// Van der Pol from a point: an obstacle around the RK4 state at `t = 1`
+/// is proven hit by the end of step 19, at a time where the RK4 state lies
+/// in the obstacle and in the enclosure; an obstacle far away is not hit.
+#[test]
+fn van_der_pol_collision_is_proven() {
+    let reach = NonlinearReach::new(van_der_pol(), sharp(0.05, Method::Linearization));
+    let x0 = DVector::from_column_slice(&[1.4, 2.4]);
+    let target = van_der_pol_at(&x0, 20);
+    let far = obstacle(&DVector::from_column_slice(&[10.0, 10.0]), 1.0);
+    let hit = obstacle(&target, 0.05);
+    let start = initial_box(&[1.4, 2.4], 0.0);
+
+    let collision = reach
+        .first_inside(
+            &start,
+            &vec![input(0.0); 40],
+            &[far.clone(), hit.clone()],
+            4,
+        )
+        .expect("converges for this step")
+        .expect("the obstacle is hit");
+    assert!(
+        collision.step <= 19 && collision.obstacle == 1,
+        "{collision:?}"
+    );
+    let end = u32::try_from(collision.step + 1).expect("small");
+    let state = van_der_pol_at(&x0, end);
+    assert!(collision.time.lo <= 0.05 * f64::from(end) + 1e-9);
+    assert!(0.05 * f64::from(end) - 1e-9 <= collision.time.hi);
+    assert!(collision.enclosure.contains(&state, TOL));
+    assert!(
+        hit.facets
+            .iter()
+            .all(|h| h.normal.dot(&state) <= h.offset + TOL)
+    );
+
+    let missed = reach
+        .first_inside(&start, &vec![input(0.0); 40], &[far], 4)
+        .expect("converges for this step");
+    assert_eq!(missed, None);
 }
