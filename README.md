@@ -143,7 +143,7 @@ Property tests on random sets plus random samples of α and β:
 - A cross-check against [CORA](https://github.com/TUMcps/CORA): `tests/cora/generate.m` runs the same operations in CORA and writes `tests/cora/reference.txt`, which `tests/it/cora.rs` compares against. The interval hulls of `interval_hull`, `quadratic_map`, `exact_plus`, Girard and PCA `reduce` agree to 1e-9, and so do the support functions of both reductions. `interval_hull_split` is at least as tight as CORA's split-based `interval`. Regenerate with `CORA_PATH=/path/to/CORA octave --no-gui --quiet tests/cora/generate.m`. Under Octave this needs the shims in `tests/cora/octave`. CORA itself is GPL-3.0 and is not part of this repository.
 
 ## Sound mode
-By default, arithmetic is plain `f64`. An enclosure can then miss a point by a few ulps, so don't rely on it for formal verification. The `sound` feature fixes that with outward rounding from [`inari`](https://crates.io/crates/inari):
+By default, arithmetic is plain `f64`. An enclosure can then miss a point by a few ulps, so don't rely on it for formal verification. The `sound` feature fixes that with outward rounding:
 
 - `interval_hull` and `Interval` addition round their bounds outward, and `Zonotope::from_box` rounds its half widths up.
 - Every operation listed as exact computes its new coefficients in interval arithmetic. It stores their midpoints and adds one axis-aligned generator for each dimension whose rounding error is nonzero: an independent generator for a `SparsePolyZonotope`, a plain generator for a `Zonotope`. The result then encloses the set real arithmetic would give.
@@ -155,7 +155,9 @@ So under `sound`, the number of generators can grow after any exact operation, a
 polyzonotope = { version = "0.4", features = ["sound"] }
 ```
 
-inari needs `std` and runs only on x86-64 (Haswell or newer) and `AArch64`. On x86-64, set the target CPU in your `.cargo/config.toml`:
+`sound` works without `std`, on every target whose `f64` arithmetic is IEEE 754 binary64 and rounds each operation to nearest, which is what Rust guarantees. x87-only targets (32-bit x86 without SSE2) do not, and neither does a flush-to-zero or denormals-are-zero mode switched on by foreign code. It switches no rounding mode: each operation rounds to nearest and then decides from an error-free `TwoSum` or `TwoProduct` on which side the exact result lies, so an exact result stays exact and an inexact one is widened by one ulp towards the exact value.
+
+The `sound-inari` feature takes the outward rounding from [`inari`](https://crates.io/crates/inari) instead, which rounds in hardware and can be one ulp tighter per inexact operation. inari needs `std` and runs only on x86-64 (Haswell or newer) and `AArch64`. On x86-64, set the target CPU in your `.cargo/config.toml`:
 
 ```toml
 [target.'cfg(target_arch = "x86_64")']

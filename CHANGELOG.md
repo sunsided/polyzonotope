@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- `sound` no longer needs `std` or inari: outward rounding now comes from error-free transformations (`TwoSum`, `TwoProduct`) with `f64::next_up`/`next_down`, so sound mode also runs on Cortex-M; exact operations still add no error generators
+- The inari backend moved to the new `sound-inari` feature (needs `std` and x86-64 Haswell or AArch64), in both crates
+
 ### Added
 
 - Re-export `nalgebra` from the crate root, so dependents use the same version as this crate ([#39](https://github.com/sunsided/polyzonotope/issues/39))

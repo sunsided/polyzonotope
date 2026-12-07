@@ -193,3 +193,26 @@ fn inexact_map_gets_an_error_generator() {
         radius(mapped.generators())
     ));
 }
+
+/// Exact operations on dyadic data add no error generators, whichever
+/// interval backend `sound` uses: mapping by powers of two, translating by
+/// dyadic offsets, and splitting a cubic.
+#[test]
+fn exact_operations_add_no_error_generators() {
+    let pz = one_factor_pz(0.75, &[1.5, -0.25, 0.125], &[1, 2, 3]);
+    let mapped = pz
+        .linear_map(&DMatrix::from_element(1, 1, 4.0))
+        .translate(&DVector::from_element(1, -0.5));
+    assert_eq!(mapped.independent_generators().ncols(), 0);
+
+    let (lower, upper) = pz.split(pz.ids()[0]);
+    assert_eq!(lower.independent_generators().ncols(), 0);
+    assert_eq!(upper.independent_generators().ncols(), 0);
+
+    let z = Zonotope::new(
+        DVector::from_row_slice(&[1.0, -2.0]),
+        DMatrix::from_row_slice(2, 2, &[0.5, 0.25, -1.0, 2.0]),
+    );
+    let doubled = z.linear_map(&DMatrix::from_row_slice(2, 2, &[2.0, 0.0, 0.5, 1.0]));
+    assert_eq!(doubled.num_generators(), 2);
+}

@@ -3,8 +3,9 @@
 //! Every operation that computes new coefficients goes through these helpers.
 //! Each one returns the rounded `f64` result together with a bound on how far
 //! the real result can lie from it. With the `sound` feature the bounds come
-//! from [`inari`]'s outward-rounded interval arithmetic. Without it they are
-//! zero, so plain mode adds no generators and multiplies matrices with nalgebra.
+//! from outward-rounded interval arithmetic: the `ulp` module's, which needs
+//! no `std`, or `inari`'s with `sound-inari`. Without `sound` they are zero,
+//! so plain mode adds no generators and multiplies matrices with nalgebra.
 //!
 //! Operations collect the bounds per dimension in [`RowErrors`] and append
 //! them to the set as axis-aligned generators, so the stored set encloses the
@@ -13,6 +14,9 @@
 use alloc::vec::Vec;
 
 use nalgebra::{DMatrix, DVector};
+
+#[cfg(all(feature = "sound", not(feature = "sound-inari")))]
+mod ulp;
 
 #[cfg(feature = "sound")]
 use sound as backend;
@@ -24,11 +28,15 @@ pub(crate) use backend::{
     add_down, add_up, div_bounds, dot_up, mid_rad, mul_bounds, point_bounds, residual_bound,
 };
 
-/// Outward-rounded arithmetic on top of [`inari`].
+/// Outward-rounded arithmetic on top of an interval type: `inari`'s with
+/// `sound-inari`, the `ulp` module's otherwise.
 #[cfg(feature = "sound")]
 mod sound {
     use alloc::vec::Vec;
 
+    #[cfg(not(feature = "sound-inari"))]
+    use super::ulp::Interval;
+    #[cfg(feature = "sound-inari")]
     use inari::Interval;
     use nalgebra::{DMatrix, DVector};
 
@@ -38,8 +46,8 @@ mod sound {
     ///
     /// # Panics
     ///
-    /// Panics if `x` is NaN or infinite, which inari does not accept as a bound
-    /// of a point interval.
+    /// Panics if `x` is NaN or infinite, which neither interval type accepts
+    /// as a bound of a point interval.
     fn point(x: f64) -> Interval {
         Interval::try_from((x, x)).expect("set coefficients must be finite in sound mode")
     }

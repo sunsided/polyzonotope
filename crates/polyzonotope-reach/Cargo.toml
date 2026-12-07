@@ -21,8 +21,10 @@ libm = "0.2"
 [features]
 default = ["std"]
 std = ["polyzonotope/std"]
-# Outward rounding, see the polyzonotope crate's `sound` feature.
-sound = ["std", "polyzonotope/sound"]
+# Outward rounding, see the polyzonotope crate's `sound` feature; works without std.
+sound = ["polyzonotope/sound"]
+# `sound` on top of inari, see the polyzonotope crate's `sound-inari` feature.
+sound-inari = ["sound", "std", "polyzonotope/sound-inari"]
 
 [lints]
 workspace = true
