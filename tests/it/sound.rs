@@ -6,7 +6,9 @@
 //! the operation appended, without any further rounding on the way.
 
 use nalgebra::{DMatrix, DVector};
-use polyzonotope::{FactorId, Interval, IntervalBox, Reduction, SparsePolyZonotope, Zonotope};
+use polyzonotope::{
+    Containment, FactorId, Interval, IntervalBox, Reduction, SparsePolyZonotope, Zonotope,
+};
 use proptest::prelude::*;
 
 /// The exact product `a · b` as `p + e`, with `p` rounded and `e` its error.
@@ -163,6 +165,24 @@ proptest! {
 
         prop_assert_eq!(reduced.num_generators(), 1);
         prop_assert!(within(two_sum(a, b), 0.0, radius(reduced.generators())));
+    }
+}
+
+proptest! {
+    /// No corner of a zonotope is provably outside its reduction for a next map.
+    /// Small integer generators keep the corners exact.
+    #[test]
+    fn reduce_for_keeps_every_corner(
+        entries in prop::collection::vec(-8i32..=8, 12),
+        next in prop::collection::vec(-2.0..2.0f64, 9),
+        signs in prop::collection::vec(any::<bool>(), 4),
+    ) {
+        let g = DMatrix::from_fn(3, 4, |i, j| f64::from(entries[3 * j + i]));
+        let z = Zonotope::new(DVector::zeros(3), g);
+        let reduced = z.reduce_for(1.0, &DMatrix::from_column_slice(3, 3, &next));
+        let beta: Vec<f64> = signs.iter().map(|&s| if s { 1.0 } else { -1.0 }).collect();
+
+        prop_assert_ne!(reduced.contains_point(&z.evaluate(&beta)), Containment::NotInside);
     }
 }
 

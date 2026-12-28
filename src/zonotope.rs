@@ -176,6 +176,64 @@ impl Zonotope {
     /// Panics if `order < 1`.
     #[must_use]
     pub fn reduce(&self, order: f64, method: Reduction) -> Self {
+        self.reduce_with(order, |g, errs| reduce::enclose(g, method, errs))
+    }
+
+    /// [`reduce`](Self::reduce) for a set that goes through the linear map `next`
+    /// afterwards: turns the box so that it stays small after the map (`WrapMin`,
+    /// Xie et al. 2026, arXiv:2612.20655).
+    ///
+    /// Drops the same generators as [`reduce`](Self::reduce) and tries four boxes:
+    /// the axis-aligned one, two turned to suit `next`, and one along the dropped
+    /// generators. It keeps the one with the smallest product of widths after
+    /// `next`, so after the map the box's product is never larger than with
+    /// [`Reduction::Girard`], up to rounding. The kept generators do not count.
+    /// Before the map the set can be wider
+    /// along the axes, and nothing is promised for the maps after `next`: over many
+    /// steps of a linear system with short steps it is about as tight as
+    /// [`Reduction::Girard`], and [`Reduction::Pca`] can be tighter or wider.
+    ///
+    /// Without a known next map, the identity picks the smaller of the boxes of
+    /// [`Reduction::Girard`] and [`Reduction::Pca`], by volume.
+    ///
+    /// Costs a few decompositions of `dim × dim` matrices. With the `sound`
+    /// feature, up to `dim` generators for rounding errors come on top.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `order < 1`, or if a reduction is needed and `next` does not have
+    /// one column per dimension.
+    ///
+    /// ```
+    /// use nalgebra::{DMatrix, DVector};
+    /// use polyzonotope::{Reduction, Zonotope};
+    ///
+    /// // Three generators near the diagonal, before a map that shears.
+    /// let z = Zonotope::new(
+    ///     DVector::zeros(2),
+    ///     DMatrix::from_row_slice(2, 3, &[1.0, 0.8, 0.5, 1.0, 0.7, 0.6]),
+    /// );
+    /// let next = DMatrix::from_row_slice(2, 2, &[1.0, -1.0, 0.0, 1.0]);
+    ///
+    /// let area = |z: Zonotope| {
+    ///     let hull = z.linear_map(&next).interval_hull();
+    ///     hull.0[0].width() * hull.0[1].width()
+    /// };
+    /// let girard = area(z.reduce(1.0, Reduction::Girard));
+    /// assert!(area(z.reduce_for(1.0, &next)) < 0.2 * girard);
+    /// ```
+    #[must_use]
+    pub fn reduce_for(&self, order: f64, next: &DMatrix<f64>) -> Self {
+        self.reduce_with(order, |g, errs| reduce::enclose_for(g, next, errs))
+    }
+
+    /// The reduction to `order`, with `enclose` for the box around the dropped
+    /// generators.
+    fn reduce_with(
+        &self,
+        order: f64,
+        enclose: impl FnOnce(&DMatrix<f64>, &mut RowErrors) -> DMatrix<f64>,
+    ) -> Self {
         let g = &self.generators;
         let Some((kept, dropped)) = reduce::select(g.ncols(), self.dim(), order, |j| {
             reduce::girard_metric(g.column(j).iter())
@@ -185,7 +243,7 @@ impl Zonotope {
 
         let mut errs = RowErrors::new(self.dim());
         let dropped = g.select_columns(&dropped);
-        let enclosure = reduce::enclose(&dropped, method, &mut errs);
+        let enclosure = enclose(&dropped, &mut errs);
 
         Self::with_errors(
             self.center.clone(),

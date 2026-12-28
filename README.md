@@ -57,6 +57,7 @@ Dependent factors carry global `FactorId`s, so sets derived from the same uncert
 | `quadratic_map` | exact without independent generators; otherwise the monomials with a `β` are enclosed |
 | `cubic_map` | exact without independent generators; otherwise the monomials with a `β` are enclosed |
 | `reduce` (`Reduction::Girard`, `Reduction::Pca`), also on `Zonotope` | sound enclosure with at most `order · dim` generators |
+| `reduce_for(order, &next)`, also on `Zonotope` | the same, with the box turned to stay small after the linear map `next` (`WrapMin`, [Xie et al. 2026](https://arxiv.org/abs/2612.20655)) |
 | `interval_map(&IntervalMatrix)`, also on `Zonotope` | sound enclosure: the center map is exact, the radius becomes a box |
 | `intersection(&polytope, max_splits)`, `containment(&polytope, max_splits)`, also on `Zonotope` | three-valued check: `Disjoint` / `Inside` are proofs, the other answers are not |
 | `intersection_witness(&polytope, max_splits)`, also on `Zonotope` | a point of the set inside the polytope, with its factor values; certified with the `sound` feature |

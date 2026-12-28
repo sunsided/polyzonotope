@@ -349,6 +349,40 @@ proptest! {
         }
     }
 
+    /// The reduction for a next map encloses the original, meets the order and, if
+    /// it drops every generator, leaves a box around the mapped set whose volume is
+    /// at most the one after Girard's reduction.
+    #[test]
+    fn reduce_for_encloses_and_is_no_worse_than_girard(
+        pz in arb_pz(),
+        order in 1.0..2.5f64,
+        rows in 1usize..5,
+        entries in vec(-2.0..2.0f64, 12),
+        directions in vec(vec(-1.0..1.0f64, 3), 1..10),
+        samples in arb_samples(),
+    ) {
+        let next = DMatrix::from_fn(rows, pz.dim(), |i, j| entries[i * pz.dim() + j]);
+        let (z, reduced) = (pz.to_zonotope(), pz.reduce_for(order, &next));
+        let count = reduced.dependent_generators().ncols() + reduced.independent_generators().ncols();
+        prop_assert!(count <= max_generators(order, pz.dim(), Reduction::Pca));
+
+        let (enclosure, reduced) = (reduced.to_zonotope(), z.reduce_for(order, &next));
+        for d in &directions {
+            let d = DVector::from_column_slice(&d[..pz.dim()]);
+            let (h, inner) = (support(&enclosure, &d), support(&z, &d));
+            prop_assert!(support(&reduced, &d) >= inner - TOL * (1.0 + inner.abs()));
+            for s in &samples {
+                prop_assert!(d.dot(&eval(&pz, s)) <= h + TOL * (1.0 + h.abs()));
+            }
+        }
+
+        let volume = |z: Zonotope| -> f64 {
+            z.linear_map(&next).interval_hull().0.iter().map(Interval::width).product()
+        };
+        let girard = volume(z.reduce(1.0, Reduction::Girard));
+        prop_assert!(volume(z.reduce_for(1.0, &next)) <= girard + TOL * (1.0 + girard));
+    }
+
     /// Every sampled point of a set lies in the reduced set, as seen by the
     /// support function of the reduced set's zonotope enclosure.
     #[test]
