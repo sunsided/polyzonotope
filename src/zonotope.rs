@@ -188,10 +188,10 @@ impl Zonotope {
     /// generators. It keeps the one with the smallest product of widths after
     /// `next`, so after the map the box's product is never larger than with
     /// [`Reduction::Girard`], up to rounding. The kept generators do not count.
-    /// Before the map the set can be wider
-    /// along the axes, and nothing is promised for the maps after `next`: over many
-    /// steps of a linear system with short steps it is about as tight as
-    /// [`Reduction::Girard`], and [`Reduction::Pca`] can be tighter or wider.
+    /// Before the map the set can be wider along the axes, and nothing is promised
+    /// for the maps after `next`: over many steps of a linear system with short
+    /// steps it is about as tight as [`Reduction::Girard`], and
+    /// [`Reduction::Pca`] can be tighter or wider.
     ///
     /// Without a known next map, the identity picks the smaller of the boxes of
     /// [`Reduction::Girard`] and [`Reduction::Pca`], by volume.
