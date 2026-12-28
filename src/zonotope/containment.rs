@@ -256,7 +256,11 @@ impl Outer {
                 .generators
                 .column_iter()
                 .enumerate()
-                .filter_map(|(i, g)| Some((i, multiple(&g.iter().copied().collect::<Vec<_>>(), &v)?)))
+                .filter_map(|(i, g)| {
+                    let g: Vec<f64> = g.iter().copied().collect();
+
+                    Some((i, multiple(&g, &v)?))
+                })
                 // Rounded up, as the check sums the rows.
                 .filter(|&(i, lambda)| crate::round::add_up(load[i], lambda.abs()) <= 1.0)
                 .min_by(|a, b| (load[a.0] + a.1.abs()).total_cmp(&(load[b.0] + b.1.abs())));

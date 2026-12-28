@@ -4,7 +4,7 @@ use std::hint::black_box;
 
 use criterion::Criterion;
 use nalgebra::{DMatrix, DVector};
-use polyzonotope::{FactorId, SparsePolyZonotope};
+use polyzonotope::{FactorId, Reduction, SparsePolyZonotope};
 
 /// Dimension of the benchmark set.
 const DIM: usize = 4;
@@ -25,6 +25,7 @@ fn main() {
 
     bench_enclosures(&mut criterion, &pz);
     bench_exact_operations(&mut criterion, &pz);
+    bench_reductions(&mut criterion, &pz);
     criterion.final_summary();
 }
 
@@ -76,5 +77,27 @@ fn bench_exact_operations(criterion: &mut Criterion, pz: &SparsePolyZonotope) {
     });
     criterion.bench_function("minkowski_sum", |b| {
         b.iter(|| black_box(pz).minkowski_sum(black_box(&other)));
+    });
+}
+
+/// Benchmarks the order reductions, each to one generator per dimension: the set
+/// has two once its equal monomials are merged.
+fn bench_reductions(criterion: &mut Criterion, pz: &SparsePolyZonotope) {
+    let next = DMatrix::from_fn(DIM, DIM, |i, j| pseudo_random(i, j + 50));
+    let reduced = pz.reduce(1.0, Reduction::Girard);
+    assert_ne!(
+        reduced,
+        pz.compact(),
+        "the reduction has generators to drop"
+    );
+
+    criterion.bench_function("reduce_girard", |b| {
+        b.iter(|| black_box(pz).reduce(1.0, Reduction::Girard));
+    });
+    criterion.bench_function("reduce_pca", |b| {
+        b.iter(|| black_box(pz).reduce(1.0, Reduction::Pca));
+    });
+    criterion.bench_function("reduce_for", |b| {
+        b.iter(|| black_box(pz).reduce_for(1.0, black_box(&next)));
     });
 }

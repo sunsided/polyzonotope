@@ -1,5 +1,7 @@
 //! Order reduction: replace the least important generators by a small enclosure.
 
+mod frame;
+
 use alloc::vec::Vec;
 use core::cmp::Ordering;
 
@@ -13,7 +15,8 @@ use crate::round::{self, RowErrors};
 ///
 /// Both pick the generators to drop the same way: those with the smallest
 /// `‖g‖₁ − ‖g‖∞`, which are closest to axis-aligned and lose the least when
-/// boxed (Girard 2005).
+/// boxed (Girard 2005). `reduce_for` does too, and picks the box for the linear
+/// map that comes next.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reduction {
     /// Encloses the dropped generators in an axis-aligned box (Girard 2005).
@@ -72,31 +75,57 @@ pub(crate) fn girard_metric<'a>(g: impl Iterator<Item = &'a f64>) -> f64 {
 /// For [`Reduction::Girard`] the box radii go straight into `errs`, so the box
 /// and the rounding errors share one set of axis-aligned generators.
 pub(crate) fn enclose(g: &DMatrix<f64>, method: Reduction, errs: &mut RowErrors) -> DMatrix<f64> {
-    let n = g.nrows();
     match method {
-        Reduction::Girard => {
-            for i in 0..n {
-                errs.record(i, round::abs_sum_up(g.row(i).iter()));
-            }
-            DMatrix::zeros(n, 0)
-        }
-        Reduction::Pca => pca_box(g, errs),
+        Reduction::Girard => axis_aligned_box(g, errs),
+        Reduction::Pca => rotated_box(g, &(g * g.transpose()).symmetric_eigen().eigenvectors, errs),
     }
 }
 
-/// The box aligned with the principal axes `U` of `G Gᵀ`: `U diag(r)` with
-/// `r` the row sums of `|Uᵀ G|`.
+/// Like [`enclose`], with the box in the frame that [`frame::choose`] finds best
+/// before the linear map `next`.
+///
+/// # Panics
+///
+/// Panics if `next` does not have one column per row of `g`.
+pub(crate) fn enclose_for(
+    g: &DMatrix<f64>,
+    next: &DMatrix<f64>,
+    errs: &mut RowErrors,
+) -> DMatrix<f64> {
+    assert_eq!(
+        next.ncols(),
+        g.nrows(),
+        "the next map must have one column per dimension of the set"
+    );
+
+    match frame::choose(g, next) {
+        Some(u) => rotated_box(g, &u, errs),
+        None => axis_aligned_box(g, errs),
+    }
+}
+
+/// The axis-aligned box. Its radii go into `errs`, so it has no generators of
+/// its own.
+fn axis_aligned_box(g: &DMatrix<f64>, errs: &mut RowErrors) -> DMatrix<f64> {
+    for i in 0..g.nrows() {
+        errs.record(i, round::abs_sum_up(g.row(i).iter()));
+    }
+
+    DMatrix::zeros(g.nrows(), 0)
+}
+
+/// The box aligned with the columns of the orthogonal matrix `U`: `U diag(r)`
+/// with `r` the row sums of `|Uᵀ G|`.
 ///
 /// `x = U Uᵀ x + (I − U Uᵀ) x` for every `x`; the first part lies in the box,
 /// the second is bounded by `|I − U Uᵀ| |G| 1`, which is zero in plain mode
 /// and covers the non-orthogonality of the computed `U` in sound mode.
-fn pca_box(g: &DMatrix<f64>, errs: &mut RowErrors) -> DMatrix<f64> {
+fn rotated_box(g: &DMatrix<f64>, u: &DMatrix<f64>, errs: &mut RowErrors) -> DMatrix<f64> {
     let n = g.nrows();
-    let u = (g * g.transpose()).symmetric_eigen().eigenvectors;
     let mut rotated_errs = RowErrors::new(n);
     let rotated = round::mat_mul(&u.transpose(), g, &mut rotated_errs);
     let reach = DVector::from_fn(n, |k, _| round::abs_sum_up(g.row(k).iter()));
-    for (i, bound) in round::residual_bound(&u, &reach).iter().enumerate() {
+    for (i, bound) in round::residual_bound(u, &reach).iter().enumerate() {
         errs.record(i, *bound);
     }
 

@@ -699,11 +699,47 @@ impl SparsePolyZonotope {
     pub fn reduce(&self, order: f64, method: Reduction) -> Self {
         // Compact first: the final compact() then has nothing left to merge, so
         // it adds no rounding-error generators beyond the order.
-        self.compact().reduce_compacted(order, method)
+        self.compact()
+            .reduce_compacted(order, |g, errs| reduce::enclose(g, method, errs))
     }
 
-    /// [`reduce`](Self::reduce) for a set without constant, zero or duplicate monomials.
-    fn reduce_compacted(&self, order: f64, method: Reduction) -> Self {
+    /// [`reduce`](Self::reduce) for a set that goes through the linear map `next`
+    /// afterwards: turns the box so that it stays small after the map (`WrapMin`,
+    /// Xie et al. 2026, arXiv:2612.20655).
+    ///
+    /// Drops the same generators as [`reduce`](Self::reduce) and tries four boxes:
+    /// the axis-aligned one, two turned to suit `next`, and one along the dropped
+    /// generators. It keeps the one with the smallest product of widths after
+    /// `next`, so after the map the box's product is never larger than with
+    /// [`Reduction::Girard`], up to rounding. The kept generators do not count.
+    /// Before the map the set can be wider along the axes, and nothing is promised
+    /// for the maps after `next`: over many steps of a linear system with short
+    /// steps it is about as tight as [`Reduction::Girard`], and
+    /// [`Reduction::Pca`] can be tighter or wider.
+    ///
+    /// Without a known next map, the identity picks the smaller of the boxes of
+    /// [`Reduction::Girard`] and [`Reduction::Pca`], by volume.
+    ///
+    /// Costs a few decompositions of `dim × dim` matrices. With the `sound`
+    /// feature, up to `dim` generators for rounding errors come on top.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `order < 1`, or if a reduction is needed and `next` does not have
+    /// one column per dimension.
+    #[must_use]
+    pub fn reduce_for(&self, order: f64, next: &DMatrix<f64>) -> Self {
+        self.compact()
+            .reduce_compacted(order, |g, errs| reduce::enclose_for(g, next, errs))
+    }
+
+    /// The reduction to `order` of a set without constant, zero or duplicate
+    /// monomials, with `enclose` for the box around the dropped generators.
+    fn reduce_compacted(
+        &self,
+        order: f64,
+        enclose: impl FnOnce(&DMatrix<f64>, &mut RowErrors) -> DMatrix<f64>,
+    ) -> Self {
         let (h, n) = (self.g.ncols(), self.dim());
         let column = |j: usize| {
             if j < h {
@@ -724,9 +760,8 @@ impl SparsePolyZonotope {
         enclosed
             .generators
             .extend(dropped_independent.map(|&j| column(j).into_owned()));
-        let enclosure = reduce::enclose(
+        let enclosure = enclose(
             &from_column_list(n, &enclosed.generators),
-            method,
             &mut enclosed.errs,
         );
         let kept_independent: Vec<usize> =
