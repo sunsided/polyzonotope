@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/sunsided/polyzonotope/compare/polyzonotope-reach-v0.2.0...polyzonotope-reach-v0.2.1) - 2026-12-28
+
+### Changed
+
+- Point the homepage to planningandsearch.rs
+
 ## [0.2.0](https://github.com/sunsided/polyzonotope/compare/polyzonotope-reach-v0.1.3...polyzonotope-reach-v0.2.0) - 2026-12-07
 
 ### Added
